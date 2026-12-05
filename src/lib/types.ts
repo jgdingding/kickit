@@ -1,0 +1,150 @@
+/** Shapes returned by the API and consumed by client components. */
+
+export type VoteValue = 2 | 1 | -2;
+export const VOTE_LABELS: Record<VoteValue, { label: string; emoji: string }> = {
+  2: { label: "Love", emoji: "😍" },
+  1: { label: "OK", emoji: "👍" },
+  [-2]: { label: "Nope", emoji: "🙅" },
+} as Record<VoteValue, { label: string; emoji: string }>;
+
+export type OptionType = "library" | "event" | "link" | "custom";
+
+export type OptionDTO = {
+  id: string;
+  type: OptionType;
+  title: string;
+  emoji: string | null;
+  description: string | null;
+  url: string | null;
+  imageUrl: string | null;
+  location: string | null;
+  priceText: string | null;
+  isFree: boolean | null;
+  date: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  hasGear: boolean;
+  ownerId: string | null;
+  ownerName: string | null;
+  eventId: string | null;
+  addedBy: string | null;
+  addedByName: string | null;
+  votes: { userId: string; value: number }[];
+};
+
+export type ParticipantDTO = {
+  userId: string;
+  name: string;
+  availability: string[];
+  respondedAt: string | null;
+  isHost: boolean;
+};
+
+export type HangoutCore = {
+  id: string;
+  title: string;
+  description: string | null;
+  hostId: string;
+  startDate: string;
+  endDate: string;
+  dayStartMin: number;
+  dayEndMin: number;
+  minDurationMin: number;
+  status: "open" | "locked";
+  lockedOptionId: string | null;
+  lockedDate: string | null;
+  lockedStartMin: number | null;
+  lockedEndMin: number | null;
+};
+
+export type HangoutDTO = {
+  hangout: HangoutCore;
+  participants: ParticipantDTO[];
+  options: OptionDTO[];
+  /** Every participant's saved activities (only sent to participants). */
+  groupLibrary: { userId: string; name: string; items: LibraryItemDTO[] }[];
+  me: { id: string; name: string; isParticipant: boolean; isHost: boolean } | null;
+};
+
+export type HangoutSummary = {
+  id: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  status: "open" | "locked";
+  isHost: boolean;
+  participantCount: number;
+  respondedCount: number;
+};
+
+export type EventDTO = {
+  id: string;
+  source: string;
+  title: string;
+  description: string | null;
+  url: string;
+  imageUrl: string | null;
+  venue: string | null;
+  address: string | null;
+  city: string | null;
+  neighborhood: string | null;
+  area: string | null;
+  date: string;
+  startTime: string | null;
+  endTime: string | null;
+  priceMin: number | null;
+  priceMax: number | null;
+  priceText: string | null;
+  isFree: boolean | null;
+  category: string | null;
+};
+
+export type LibraryItemDTO = {
+  id: string;
+  title: string;
+  emoji: string | null;
+  category: string | null;
+  kind: "own" | "love";
+  notes: string | null;
+};
+
+export type MeDTO = {
+  user: { id: string; name: string } | null;
+  library: LibraryItemDTO[];
+};
+
+export type UnfurlResult = {
+  url: string;
+  title: string | null;
+  description: string | null;
+  imageUrl: string | null;
+  location: string | null;
+  date: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  priceText: string | null;
+  isFree: boolean | null;
+  siteName: string | null;
+};
+
+export const SOURCE_LABELS: Record<string, string> = {
+  funcheap: "Funcheap SF",
+  eventbrite: "Eventbrite",
+  dothebay: "DoTheBay",
+  sfstation: "SF Station",
+  ticketmaster: "Ticketmaster",
+  edmtrain: "EDMTrain",
+};
+
+export function formatPrice(e: {
+  isFree?: boolean | null;
+  priceMin?: number | null;
+  priceMax?: number | null;
+  priceText?: string | null;
+}): string | null {
+  if (e.isFree) return "Free";
+  if (e.priceMin != null && e.priceMax != null && e.priceMax > e.priceMin)
+    return `$${Math.round(e.priceMin)}–$${Math.round(e.priceMax)}`;
+  if (e.priceMin != null) return e.priceMin === 0 ? "Free" : `$${Math.round(e.priceMin)}`;
+  return e.priceText ?? null;
+}

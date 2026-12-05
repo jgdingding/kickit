@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Brand: warm coral */
+  --color-brand-50: #fff4f1;
+  --color-brand-100: #ffe6df;
+  --color-brand-200: #ffcbbd;
+  --color-brand-300: #ffa58e;
+  --color-brand-400: #fd7a5c;
+  --color-brand-500: #f45a38;
+  --color-brand-600: #e0401f;
+  --color-brand-700: #bb3116;
+  --color-brand-800: #9a2b17;
+  --color-brand-900: #7f2819;
+
+  /* Ink: neutral text/surfaces */
+  --color-ink-50: #f8f7f5;
+  --color-ink-100: #f0eeea;
+  --color-ink-200: #e2dfd8;
+  --color-ink-300: #cbc6bc;
+  --color-ink-400: #a19b8f;
+  --color-ink-500: #7a7468;
+  --color-ink-600: #5c574d;
+  --color-ink-700: #45413a;
+  --color-ink-800: #2d2a25;
+  --color-ink-900: #1c1a17;
+
+  --shadow-card: 0 1px 2px rgb(28 26 23 / 0.04), 0 4px 16px -4px rgb(28 26 23 / 0.08);
+  --shadow-pop: 0 10px 40px -10px rgb(28 26 23 / 0.25);
+
+  --animate-pop-in: pop-in 160ms ease-out;
+  --animate-slide-up: slide-up 200ms ease-out;
+
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: var(--color-ink-50);
+  color: var(--color-ink-900);
+}
+
+::selection {
+  background: var(--color-brand-200);
+}
+
+/* Hide scrollbars on horizontal chip rows while keeping them scrollable */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+/* Fade the right edge of horizontally scrolling rows so clipped items read as "scroll for more" */
+.fade-x {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+
+/* Some newer Chromium builds draw a picker icon on <select> even with appearance:none;
+   we render our own chevron. (Kept as its own rule so unsupported browsers just skip it.) */
+select::picker-icon {
+  display: none;
+}

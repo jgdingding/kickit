@@ -1,0 +1,541 @@
+"use client";
+
+import clsx from "clsx";
+import {
+  CalendarCheck,
+  CalendarDays,
+  Check,
+  Copy,
+  Download,
+  Lock,
+  MoreHorizontal,
+  Pencil,
+  Share2,
+  Sparkles,
+  Trash2,
+  Unlock,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import { NameForm } from "@/components/name-form";
+import { PageSkeleton } from "@/components/page-skeleton";
+import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
+import { googleCalendarUrl } from "@/lib/calendar";
+import { api, fetcher } from "@/lib/client";
+import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
+import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
+import type { HangoutDTO } from "@/lib/types";
+import { PlanTab } from "./plan-tab";
+import { LockModal } from "./lock-modal";
+import { WhatTab } from "./what-tab";
+import { WhenTab } from "./when-tab";
+
+type Tab = "when" | "what" | "plan";
+
+export function HangoutClient() {
+  const { id } = useParams<{ id: string }>();
+  const params = useSearchParams();
+  const { mutate: globalMutate } = useSWRConfig();
+  const { data, error, mutate, isLoading } = useSWR<HangoutDTO>(`/api/hangouts/${id}`, fetcher, {
+    refreshInterval: 5000,
+    revalidateOnFocus: true,
+  });
+  const [tab, setTabState] = useState<Tab>((params.get("tab") as Tab) || "when");
+  const [highlight, setHighlight] = useState<TimeWindow | null>(null);
+  const created = params.get("created") === "1";
+
+  const setTab = useCallback((t: Tab) => {
+    setTabState(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", t);
+    url.searchParams.delete("created");
+    window.history.replaceState(null, "", url.toString());
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  // Keep the header avatar in sync after a join/create creates a soft account.
+  const meId = data?.me?.id;
+  useEffect(() => {
+    if (meId) globalMutate("/api/me");
+  }, [meId, globalMutate]);
+
+  const rec = useMemo(
+    () =>
+      data
+        ? recommend({
+            hangout: data.hangout,
+            participants: data.participants,
+            options: data.options,
+          })
+        : null,
+    [data],
+  );
+
+  if (isLoading && !data) return <PageSkeleton />;
+  if (error || !data)
+    return (
+      <div className="mx-auto max-w-lg px-4 py-16">
+        <EmptyState emoji="🫥" title="Hangout not found" action={<Link href="/new" className="font-medium text-brand-600">Start a new one →</Link>}>
+          The link might be wrong, or the host deleted it.
+        </EmptyState>
+      </div>
+    );
+
+  if (!data.me?.isParticipant) return <JoinGate data={data} onJoined={() => mutate()} />;
+
+  const h = data.hangout;
+  const responded = rec?.responded.length ?? 0;
+  const lockedOption = data.options.find((o) => o.id === h.lockedOptionId);
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6">
+      <HangoutHeader data={data} responded={rec?.responded ?? []} reload={() => mutate()} />
+
+      {created && <InviteCallout id={h.id} />}
+
+      {h.status === "locked" && h.lockedDate != null && h.lockedStartMin != null && h.lockedEndMin != null && (
+        <LockedBanner
+          data={data}
+          rec={rec}
+          title={lockedOption ? lockedOption.title : h.title}
+          emoji={lockedOption?.emoji ?? "🎉"}
+          location={lockedOption?.location ?? null}
+          url={lockedOption?.url ?? null}
+          reload={() => mutate()}
+        />
+      )}
+
+      {/* Tabs */}
+      <div className="sticky top-14 z-30 -mx-4 mt-6 border-b border-ink-200 bg-ink-50/90 px-4 backdrop-blur-md sm:-mx-6 sm:px-6">
+        <div className="flex gap-1">
+          {(
+            [
+              ["when", "When", <CalendarDays key="i" className="size-4" />, `${responded}/${data.participants.length}`],
+              ["what", "What", <Sparkles key="i" className="size-4" />, String(data.options.length)],
+              ["plan", "Plan", <CalendarCheck key="i" className="size-4" />, rec?.recommendations.length ? "★" : ""],
+            ] as const
+          ).map(([key, label, icon, count]) => (
+            <button
+              key={key}
+              onClick={() => setTab(key)}
+              className={clsx(
+                "relative flex h-12 items-center gap-2 px-3 text-sm font-medium transition sm:px-4",
+                tab === key ? "text-ink-900" : "text-ink-500 hover:text-ink-800",
+              )}
+            >
+              {icon}
+              {label}
+              {count && (
+                <span className={clsx("rounded-full px-1.5 text-xs", tab === key ? "bg-ink-900 text-white" : "bg-ink-200 text-ink-600")}>
+                  {count}
+                </span>
+              )}
+              {tab === key && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-brand-500" />}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-6">
+        {tab === "when" && rec && (
+          <WhenTab data={data} rec={rec} reload={() => mutate()} highlight={highlight} clearHighlight={() => setHighlight(null)} goNext={() => setTab("what")} />
+        )}
+        {tab === "what" && rec && <WhatTab data={data} rec={rec} reload={() => mutate()} goNext={() => setTab("plan")} />}
+        {tab === "plan" && rec && (
+          <PlanTab
+            data={data}
+            rec={rec}
+            reload={() => mutate()}
+            showTime={(w) => {
+              setHighlight(w);
+              setTab("when");
+            }}
+            goTo={setTab}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function shareUrl(id: string) {
+  return `${window.location.origin}/h/${id}`;
+}
+
+export function useShare() {
+  const toast = useToast();
+  return async (id: string, title: string) => {
+    const url = shareUrl(id);
+    if (navigator.share && /Mobi|Android|iPhone/i.test(navigator.userAgent)) {
+      try {
+        await navigator.share({ title, text: `Help pick a time & plan for "${title}"`, url });
+        return;
+      } catch {
+        /* user cancelled; fall through to copy */
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    toast("Invite link copied 🔗");
+  };
+}
+
+function HangoutHeader({ data, responded, reload }: { data: HangoutDTO; responded: string[]; reload: () => void }) {
+  const h = data.hangout;
+  const share = useShare();
+  const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const router = useRouter();
+  const host = data.participants.find((p) => p.isHost);
+
+  return (
+    <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-brand-600">
+            {formatDateRange(h.startDate, h.endDate)} · {formatMinRange(h.dayStartMin, h.dayEndMin)}
+          </p>
+          <h1 className="mt-1 text-balance text-3xl font-semibold tracking-tight text-ink-900 sm:text-4xl">{h.title}</h1>
+          {h.description && <p className="mt-2 max-w-2xl whitespace-pre-line text-ink-600">{h.description}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button onClick={() => share(h.id, h.title)} variant="dark">
+            <Share2 className="size-4" /> <span className="hidden sm:inline">Invite</span>
+          </Button>
+          {data.me?.isHost && (
+            <div className="relative">
+              <Button variant="ghost" onClick={() => setMenu((m) => !m)} aria-label="More">
+                <MoreHorizontal className="size-5" />
+              </Button>
+              {menu && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setMenu(false)} />
+                  <div className="absolute right-0 z-50 mt-1 w-48 overflow-hidden rounded-xl bg-white py-1 shadow-pop ring-1 ring-ink-200 animate-pop-in">
+                    <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-ink-50" onClick={() => { setMenu(false); setEditing(true); }}>
+                      Edit details
+                    </button>
+                    <button
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+                      onClick={async () => {
+                        setMenu(false);
+                        if (!confirm("Delete this hangout for everyone?")) return;
+                        await api("DELETE", `/api/hangouts/${h.id}`);
+                        router.push("/");
+                      }}
+                    >
+                      <Trash2 className="size-4" /> Delete hangout
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {data.participants.map((p) => {
+          const done = responded.includes(p.userId);
+          return (
+          <span
+            key={p.userId}
+            className={clsx(
+              "inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-sm ring-1",
+              done ? "bg-white ring-ink-200" : "bg-ink-100/60 text-ink-500 ring-transparent",
+            )}
+            title={done ? "Added availability" : "Hasn't added availability yet"}
+          >
+            <Avatar name={p.name} seed={p.userId} size="sm" />
+            {p.name}
+            {p.userId === data.me?.id && <span className="text-ink-400">(you)</span>}
+            {p.isHost && <Badge tone="brand" className="ml-0.5">host</Badge>}
+            {done ? <Check className="size-3.5 text-emerald-600" /> : <span className="text-xs">…</span>}
+          </span>
+          );
+        })}
+        {host && data.participants.length === 1 && (
+          <span className="text-sm text-ink-500">
+            <Users className="mr-1 inline size-4" />
+            Invite friends with the link
+          </span>
+        )}
+      </div>
+
+      {editing && <EditModal data={data} onClose={() => setEditing(false)} reload={reload} />}
+    </div>
+  );
+}
+
+function InviteCallout({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false);
+  // Rendered only client-side (after data loads), so window is available.
+  const url = typeof window === "undefined" ? "" : shareUrl(id);
+  return (
+    <div className="mt-5 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-600 p-5 text-white shadow-card">
+      <h2 className="font-semibold">🎉 Hangout created! Now invite your friends</h2>
+      <p className="mt-1 text-sm text-brand-100">
+        Send this link to the group chat. Friends just type their name; no sign-up needed. Then add your own availability below.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <input readOnly value={url} className="h-10 min-w-0 flex-1 rounded-full bg-white/15 px-4 text-sm text-white ring-1 ring-white/30 focus:outline-none" onFocus={(e) => e.target.select()} />
+        <button
+          onClick={async () => {
+            await navigator.clipboard.writeText(url);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          }}
+          className="flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-brand-700 transition hover:bg-brand-50"
+        >
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function LockedBanner({
+  data,
+  rec,
+  title,
+  emoji,
+  location,
+  url,
+  reload,
+}: {
+  data: HangoutDTO;
+  rec: RecOutput | null;
+  title: string;
+  emoji: string;
+  location: string | null;
+  url: string | null;
+  reload: () => void;
+}) {
+  const h = data.hangout;
+  const [editing, setEditing] = useState(false);
+  const cal = {
+    title: `${h.title}: ${title}`,
+    date: h.lockedDate!,
+    startMin: h.lockedStartMin!,
+    endMin: h.lockedEndMin!,
+    location,
+    url,
+    description: h.description,
+  };
+  return (
+    <div className="mt-5 overflow-hidden rounded-2xl bg-emerald-600 text-white shadow-card">
+      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
+        <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-3xl">{emoji}</div>
+        <div className="flex-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-100">It&apos;s a plan</p>
+          <h2 className="text-xl font-semibold">{title}</h2>
+          <p className="text-emerald-50">
+            {formatDate(h.lockedDate!, { long: true })} · {formatMin(h.lockedStartMin!)} – {formatMin(h.lockedEndMin!)}
+            {location && <> · {location}</>}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href={googleCalendarUrl(cal)} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+            <CalendarCheck className="size-4" /> Google Cal
+          </a>
+          <a href={`/api/hangouts/${h.id}/ics`} className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
+            <Download className="size-4" /> .ics
+          </a>
+          {data.me?.isHost && (
+            <>
+              <button
+                onClick={() => setEditing(true)}
+                className="flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-emerald-50 hover:bg-white/10"
+              >
+                <Pencil className="size-4" /> Change
+              </button>
+              <button
+                onClick={async () => {
+                  await api("PATCH", `/api/hangouts/${h.id}`, { lock: null });
+                  reload();
+                }}
+                className="flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-emerald-50 hover:bg-white/10"
+              >
+                <Unlock className="size-4" /> Reopen
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {editing && rec && (
+        <LockModal
+          open
+          onClose={() => setEditing(false)}
+          data={data}
+          rec={rec}
+          initial={{ optionId: h.lockedOptionId, date: h.lockedDate!, startMin: h.lockedStartMin!, endMin: h.lockedEndMin! }}
+          onLocked={reload}
+        />
+      )}
+    </div>
+  );
+}
+
+function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }) {
+  const h = data.hangout;
+  const host = data.participants.find((p) => p.isHost);
+  const [switching, setSwitching] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const { mutate } = useSWRConfig();
+
+  const join = async (name?: string) => {
+    await api("POST", `/api/hangouts/${h.id}/join`, { name: name ?? null });
+    await mutate("/api/me");
+    onJoined();
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-lg px-4 py-10 sm:px-6 sm:py-16">
+      <Card className="overflow-hidden">
+        <div className="bg-ink-900 px-6 py-8 text-white">
+          <p className="text-sm text-ink-300">
+            {host ? (
+              <>
+                <span className="font-semibold text-white">{host.name}</span> invited you to
+              </>
+            ) : (
+              "You're invited to"
+            )}
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">{h.title}</h1>
+          <p className="mt-2 text-brand-300">{formatDateRange(h.startDate, h.endDate)}</p>
+          {h.description && <p className="mt-3 text-sm text-ink-300">{h.description}</p>}
+          <div className="mt-5 flex -space-x-2">
+            {data.participants.slice(0, 8).map((p) => (
+              <Avatar key={p.userId} name={p.name} seed={p.userId} ring />
+            ))}
+          </div>
+        </div>
+        <div className="p-6">
+          {data.me && !switching ? (
+            <div className="space-y-3">
+              <Button
+                size="lg"
+                className="w-full"
+                loading={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await join();
+                  } catch (err) {
+                    toast((err as Error).message, "error");
+                    setBusy(false);
+                  }
+                }}
+              >
+                Join as {data.me.name}
+              </Button>
+              <button
+                className="w-full text-center text-sm text-ink-500 hover:text-ink-800"
+                onClick={async () => {
+                  await api("DELETE", "/api/me");
+                  await mutate("/api/me");
+                  setSwitching(true);
+                }}
+              >
+                Not {data.me.name}?
+              </button>
+            </div>
+          ) : (
+            <>
+              <h2 className="font-semibold">What&apos;s your name?</h2>
+              <p className="mb-4 text-sm text-ink-500">No account needed. Just so friends know who&apos;s who.</p>
+              <NameForm cta="Join" submit={(name) => join(name)} />
+            </>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const HOURS = Array.from({ length: 25 }, (_, i) => i * 60);
+
+function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () => void; reload: () => void }) {
+  const h = data.hangout;
+  const toast = useToast();
+  const [form, setForm] = useState({
+    title: h.title,
+    description: h.description ?? "",
+    startDate: h.startDate,
+    endDate: h.endDate,
+    dayStartMin: h.dayStartMin,
+    dayEndMin: h.dayEndMin,
+    minDurationMin: h.minDurationMin,
+  });
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Edit hangout"
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            loading={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await api("PATCH", `/api/hangouts/${h.id}`, { ...form, description: form.description || null });
+                reload();
+                onClose();
+              } catch (err) {
+                toast((err as Error).message, "error");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Save
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Title">
+          <Input value={form.title} onChange={(e) => set("title", e.target.value)} maxLength={80} />
+        </Field>
+        <Field label="Note">
+          <Textarea value={form.description} onChange={(e) => set("description", e.target.value)} maxLength={500} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="From">
+            <Input type="date" value={form.startDate} onChange={(e) => set("startDate", e.target.value)} />
+          </Field>
+          <Field label="To">
+            <Input type="date" value={form.endDate} onChange={(e) => set("endDate", e.target.value)} />
+          </Field>
+          <Field label="Earliest">
+            <Select value={form.dayStartMin} onChange={(e) => set("dayStartMin", Number(e.target.value))}>
+              {HOURS.slice(0, 24).map((m) => <option key={m} value={m}>{formatMin(m)}</option>)}
+            </Select>
+          </Field>
+          <Field label="Latest">
+            <Select value={form.dayEndMin} onChange={(e) => set("dayEndMin", Number(e.target.value))}>
+              {HOURS.slice(1).map((m) => <option key={m} value={m}>{m === 1440 ? "Midnight" : formatMin(m)}</option>)}
+            </Select>
+          </Field>
+        </div>
+        <Field label="Minimum length" hint="Availability outside new dates/hours is kept but ignored.">
+          <Select value={form.minDurationMin} onChange={(e) => set("minDurationMin", Number(e.target.value))}>
+            {[60, 90, 120, 180, 240, 360].map((d) => <option key={d} value={d}>{d / 60} hours</option>)}
+          </Select>
+        </Field>
+        <p className="flex items-center gap-1.5 text-xs text-ink-500"><Lock className="size-3" /> Only you (the host) can edit this.</p>
+      </div>
+    </Modal>
+  );
+}

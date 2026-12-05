@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run vercel-build",
+  "crons": [{ "path": "/api/cron/scrape", "schedule": "0 13 * * *" }],
+  "functions": {
+    "src/app/api/cron/scrape/route.ts": { "maxDuration": 60 }
+  }
+}

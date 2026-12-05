@@ -1,0 +1,176 @@
+import "server-only";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { getDb, schema } from "@/db";
+import { HttpError } from "@/lib/api";
+import type { CurrentUser } from "@/lib/auth";
+import type { HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO } from "@/lib/types";
+
+const { hangouts, participants, options, votes, users, userActivities } = schema;
+const owners = alias(users, "owners");
+
+export async function getHangoutOr404(id: string) {
+  const db = await getDb();
+  const [h] = await db.select().from(hangouts).where(eq(hangouts.id, id)).limit(1);
+  if (!h) throw new HttpError(404, "Hangout not found");
+  return h;
+}
+
+export async function isParticipant(hangoutId: string, userId: string) {
+  const db = await getDb();
+  const [row] = await db
+    .select({ userId: participants.userId })
+    .from(participants)
+    .where(and(eq(participants.hangoutId, hangoutId), eq(participants.userId, userId)))
+    .limit(1);
+  return !!row;
+}
+
+export async function requireParticipant(hangoutId: string, user: CurrentUser | null) {
+  if (!user) throw new HttpError(401, "Tell us your name first");
+  const h = await getHangoutOr404(hangoutId);
+  if (!(await isParticipant(hangoutId, user.id))) throw new HttpError(403, "Join this hangout first");
+  return h;
+}
+
+export async function joinHangout(hangoutId: string, userId: string) {
+  const db = await getDb();
+  await db.insert(participants).values({ hangoutId, userId }).onConflictDoNothing();
+}
+
+export async function getHangoutState(id: string, user: CurrentUser | null): Promise<HangoutDTO> {
+  const db = await getDb();
+  const h = await getHangoutOr404(id);
+
+  const people = await db
+    .select({
+      userId: participants.userId,
+      name: users.name,
+      availability: participants.availability,
+      respondedAt: participants.respondedAt,
+      joinedAt: participants.joinedAt,
+    })
+    .from(participants)
+    .innerJoin(users, eq(users.id, participants.userId))
+    .where(eq(participants.hangoutId, id))
+    .orderBy(participants.joinedAt);
+
+  const opts = await db
+    .select({ option: options, addedByName: users.name, ownerName: owners.name })
+    .from(options)
+    .leftJoin(users, eq(users.id, options.addedBy))
+    .leftJoin(owners, eq(owners.id, options.ownerId))
+    .where(eq(options.hangoutId, id))
+    .orderBy(options.createdAt);
+
+  const optionIds = opts.map((o) => o.option.id);
+  const voteRows = optionIds.length
+    ? await db.select().from(votes).where(inArray(votes.optionId, optionIds))
+    : [];
+  const votesByOption = new Map<string, { userId: string; value: number }[]>();
+  for (const v of voteRows) {
+    const list = votesByOption.get(v.optionId) ?? [];
+    list.push({ userId: v.userId, value: v.value });
+    votesByOption.set(v.optionId, list);
+  }
+
+  const optionDTOs: OptionDTO[] = opts.map(({ option: o, addedByName, ownerName }) => ({
+    id: o.id,
+    type: o.type,
+    title: o.title,
+    emoji: o.emoji,
+    description: o.description,
+    url: o.url,
+    imageUrl: o.imageUrl,
+    location: o.location,
+    priceText: o.priceText,
+    isFree: o.isFree,
+    date: o.date,
+    startTime: o.startTime,
+    endTime: o.endTime,
+    hasGear: o.hasGear,
+    ownerId: o.ownerId,
+    ownerName: ownerName ?? null,
+    eventId: o.eventId,
+    addedBy: o.addedBy,
+    addedByName: addedByName ?? null,
+    votes: votesByOption.get(o.id) ?? [],
+  }));
+
+  const isPart = !!user && people.some((p) => p.userId === user.id);
+
+  // Pool everyone's saved activities so friends can add each other's gear/favorites.
+  const groupLibrary: HangoutDTO["groupLibrary"] = [];
+  if (isPart && people.length) {
+    const libs = await db
+      .select()
+      .from(userActivities)
+      .where(inArray(userActivities.userId, people.map((p) => p.userId)))
+      .orderBy(userActivities.createdAt);
+    for (const p of people) {
+      const items: LibraryItemDTO[] = libs
+        .filter((l) => l.userId === p.userId)
+        .map((l) => ({ id: l.id, title: l.title, emoji: l.emoji, category: l.category, kind: l.kind, notes: l.notes }));
+      if (items.length) groupLibrary.push({ userId: p.userId, name: p.name, items });
+    }
+  }
+
+  return {
+    hangout: {
+      id: h.id,
+      title: h.title,
+      description: h.description,
+      hostId: h.hostId,
+      startDate: h.startDate,
+      endDate: h.endDate,
+      dayStartMin: h.dayStartMin,
+      dayEndMin: h.dayEndMin,
+      minDurationMin: h.minDurationMin,
+      status: h.status,
+      lockedOptionId: h.lockedOptionId,
+      lockedDate: h.lockedDate,
+      lockedStartMin: h.lockedStartMin,
+      lockedEndMin: h.lockedEndMin,
+    },
+    participants: people.map((p) => ({
+      userId: p.userId,
+      name: p.name,
+      availability: p.availability ?? [],
+      respondedAt: p.respondedAt ? p.respondedAt.toISOString() : null,
+      isHost: p.userId === h.hostId,
+    })),
+    options: optionDTOs,
+    groupLibrary,
+    me: user ? { id: user.id, name: user.name, isParticipant: isPart, isHost: user.id === h.hostId } : null,
+  };
+}
+
+export async function listMyHangouts(userId: string): Promise<HangoutSummary[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      id: hangouts.id,
+      title: hangouts.title,
+      startDate: hangouts.startDate,
+      endDate: hangouts.endDate,
+      status: hangouts.status,
+      hostId: hangouts.hostId,
+      participantCount: sql<number>`(select count(*)::int from ${participants} p where p.hangout_id = ${hangouts.id})`,
+      respondedCount: sql<number>`(select count(*)::int from ${participants} p where p.hangout_id = ${hangouts.id} and jsonb_array_length(p.availability) > 0)`,
+    })
+    .from(participants)
+    .innerJoin(hangouts, eq(hangouts.id, participants.hangoutId))
+    .where(eq(participants.userId, userId))
+    .orderBy(sql`${hangouts.startDate} desc`);
+
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    status: r.status,
+    isHost: r.hostId === userId,
+    participantCount: Number(r.participantCount),
+    respondedCount: Number(r.respondedCount),
+  }));
+}
