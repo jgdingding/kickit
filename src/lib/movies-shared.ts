@@ -115,7 +115,9 @@ export function parseSerpApiShowtimes(
   if (!entries.length) return [];
 
   const matched = entries.filter((e, i) => matchesTargetDate(e, opts.targetDate, i));
-  const selected = matched.length ? matched : [entries[0]];
+  const hasExplicitDates = entries.some((e) => Boolean(e.date));
+  const selected = matched.length ? matched : hasExplicitDates ? [] : [entries[0]];
+  if (!selected.length) return [];
   const slots: ShowtimeSlot[] = [];
   const seen = new Set<string>();
 

@@ -145,12 +145,34 @@ export async function getShowtimes(params: {
     return { configured: true, cached: false, quotaExceeded: false, showtimes: [] };
   }
 
-  const cacheKey = `serpapi:showtimes:${movie.toLowerCase()}|${theater.toLowerCase()}|${params.date}:v1`;
-  const cached = await getCached<ShowtimeSlot[]>(cacheKey);
+  // Cache the full multi-day SerpApi payload per (movie, theater) for 24 hours so
+  // switching between Friday/Saturday/Sunday uses only 1 SerpApi call total.
+  const cacheKey = `serpapi:showtimes:v2:${movie.toLowerCase()}|${theater.toLowerCase()}`;
   const limit = getSerpApiMonthlyLimit();
   const quota = await checkQuota("serpapi", limit);
-  if (cached) {
-    return { configured: true, cached: true, quotaExceeded: false, usage: { used: quota.used, limit }, showtimes: cached };
+
+  const cachedEntries = await getCached<SerpShowtimeEntry[]>(cacheKey);
+  if (cachedEntries) {
+    const slots = parseSerpApiShowtimes(
+      { showtimes: cachedEntries },
+      { targetDate: params.date, fallbackMovie: movie || undefined, fallbackTheater: theater || undefined },
+    );
+    return { configured: true, cached: true, quotaExceeded: false, usage: { used: quota.used, limit }, showtimes: slots };
+  }
+
+  // If searching for a specific movie at a theater whose full schedule is already cached, reuse it (0 API calls).
+  if (movie && theater) {
+    const theaterEntries = await getCached<SerpShowtimeEntry[]>(`serpapi:showtimes:v2:|${theater.toLowerCase()}`);
+    if (theaterEntries) {
+      const needle = movie.toLowerCase();
+      const slots = parseSerpApiShowtimes(
+        { showtimes: theaterEntries },
+        { targetDate: params.date, fallbackTheater: theater },
+      ).filter((s) => s.movieTitle.toLowerCase().includes(needle));
+      if (slots.length) {
+        return { configured: true, cached: true, quotaExceeded: false, usage: { used: quota.used, limit }, showtimes: slots };
+      }
+    }
   }
 
   if (!quota.allowed) {
@@ -189,12 +211,12 @@ export async function getShowtimes(params: {
     throw new Error(`SerpApi: ${json.error}`);
   }
 
-  const slots = parseSerpApiShowtimes(json, {
-    targetDate: params.date,
-    fallbackMovie: movie || undefined,
-    fallbackTheater: theater || undefined,
-  });
+  const rawEntries = json.showtimes ?? [];
+  await setCached(cacheKey, "serpapi", rawEntries, 24 * 3600);
 
-  await setCached(cacheKey, "serpapi", slots, 6 * 3600);
+  const slots = parseSerpApiShowtimes(
+    { showtimes: rawEntries },
+    { targetDate: params.date, fallbackMovie: movie || undefined, fallbackTheater: theater || undefined },
+  );
   return { configured: true, cached: false, quotaExceeded: false, usage: { used, limit }, showtimes: slots };
 }

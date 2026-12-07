@@ -70,6 +70,16 @@ describe("movies-shared", () => {
       { targetDate: "2026-12-09", fallbackTheater: "Roxie Theater" },
     );
     expect(theaterCentric.map((s) => `${s.movieTitle}@${s.startTime}`)).toEqual(["Anora@18:45", "Sinners@21:00"]);
+
+    // Multi-day response returns only the matching day and empty for unposted dates.
+    const multiDay = {
+      showtimes: [
+        { day: "Fri", date: "Dec 11", movies: [{ name: "Anora", showing: [{ time: ["5:00pm"] }] }] },
+        { day: "Sat", date: "Dec 12", movies: [{ name: "Anora", showing: [{ time: ["7:30pm"] }] }] },
+      ],
+    };
+    expect(parseSerpApiShowtimes(multiDay, { targetDate: "2026-12-12", fallbackTheater: "Roxie" })[0]?.startTime).toBe("19:30");
+    expect(parseSerpApiShowtimes(multiDay, { targetDate: "2026-12-18", fallbackTheater: "Roxie" })).toEqual([]);
   });
 
   it("finds Bay Area theaters by name or substring", () => {
