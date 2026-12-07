@@ -29,7 +29,15 @@ async function createDb(): Promise<DB> {
     const { default: postgres } = await import("postgres");
     const { drizzle } = await import("drizzle-orm/postgres-js");
     // prepare:false is required for Supabase's transaction pooler (port 6543).
-    const client = postgres(url, { prepare: false, max: 5 });
+    // Short idle_timeout & max_lifetime prevent warm Vercel Lambdas from writing to
+    // half-open sockets that PgBouncer already closed (which otherwise hang until 504).
+    const client = postgres(url, {
+      prepare: false,
+      max: 3,
+      idle_timeout: 15,
+      max_lifetime: 60 * 5,
+      connect_timeout: 10,
+    });
     return drizzle(client, { schema });
   }
 

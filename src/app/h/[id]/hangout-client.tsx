@@ -805,10 +805,15 @@ function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () =>
         </div>
         <Field label="Minimum length" hint="Availability outside new dates/hours is kept but ignored.">
           <Select value={form.minDurationMin} onChange={(e) => set("minDurationMin", Number(e.target.value))}>
-            {[60, 90, 120, 180, 240, 360].map((d) => <option key={d} value={d}>{d / 60} hours</option>)}
+            {[60, 90, 120, 150, 180, 240, 360].map((d) => (
+              <option key={d} value={d}>
+                {d / 60} {d === 60 ? "hour" : "hours"}
+              </option>
+            ))}
           </Select>
         </Field>
-        <Field label="Sections" hint="Combine activities, movies, and dining out in one hangout.">
+        <div>
+          <span className="mb-1.5 block text-sm font-medium text-ink-700">Sections</span>
           <div className="flex flex-wrap gap-2">
             {ALL_MODULES.map((m) => {
               const meta = MODULE_META[m];
@@ -832,9 +837,11 @@ function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () =>
               );
             })}
           </div>
-        </Field>
+          <span className="mt-1 block text-xs text-ink-500">Combine activities, movies, and dining out in one hangout.</span>
+        </div>
         {form.modules.includes("dining") && (
-          <Field label="Meal time" hint="We'll prioritize standard times for this meal when scheduling.">
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-ink-700">Meal time</span>
             <div className="flex flex-wrap gap-1.5">
               <Chip active={form.mealType === null} onClick={() => set("mealType", null)} className="h-8 text-xs">
                 Any
@@ -850,7 +857,8 @@ function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () =>
                 </Chip>
               ))}
             </div>
-          </Field>
+            <span className="mt-1 block text-xs text-ink-500">We&apos;ll prioritize standard times for this meal when scheduling.</span>
+          </div>
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-500"><Lock className="size-3" /> Only you (the host) can edit this.</p>
       </div>
