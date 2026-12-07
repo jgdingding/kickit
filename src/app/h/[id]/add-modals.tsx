@@ -12,7 +12,7 @@ import { Badge, Button, Chip, Field, Input, Modal, Textarea, useToast } from "@/
 import { CATEGORIES, categoryEmoji, QUICK_ACTIVITIES, type CategoryKey } from "@/lib/categories";
 import { api, fetcher, useMe } from "@/lib/client";
 import { dateRange, formatDate } from "@/lib/time";
-import { formatPrice, type BoardGameDTO, type EventDTO, type HangoutDTO, type LibraryItemDTO, type UnfurlResult } from "@/lib/types";
+import { formatPrice, type BoardGameDTO, type EventDTO, type HangoutDTO, type LibraryItemDTO, type OptionDTO, type UnfurlResult } from "@/lib/types";
 import { formatPlayers } from "@/app/me/board-games-section";
 import type { OptionActions } from "./what-tab";
 
@@ -25,8 +25,14 @@ type ModalProps = { open: boolean; onClose: () => void; data: HangoutDTO; action
 export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
   const { library, boardGames: myGames, mutate } = useMe();
   const toast = useToast();
-  const existing = new Set(data.options.map((o) => o.title.toLowerCase()));
   const meId = data.me!.id;
+  const isHost = data.me!.isHost;
+  const existingByTitle = useMemo(() => {
+    const map = new Map<string, OptionDTO>();
+    for (const o of data.options) map.set(o.title.toLowerCase(), o);
+    return map;
+  }, [data.options]);
+  const canRemove = (o: OptionDTO) => o.addedBy === meId || isHost;
   const friends = data.groupLibrary.filter((g) => g.userId !== meId);
   const gamesByUser = useMemo(() => {
     const map = new Map<string, BoardGameDTO[]>();
@@ -35,6 +41,11 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
     return map;
   }, [data.groupBoardGames, myGames, meId]);
   const groupSize = data.participants.length;
+
+  const remove = (opt: OptionDTO) => {
+    actions.removeOption(opt);
+    toast(`Removed ${opt.title}`);
+  };
 
   const add = (
     item: {
@@ -95,7 +106,7 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
     <Modal open={open} onClose={onClose} title="Add from the group's stuff">
       <h3 className="mb-2 text-sm font-semibold text-ink-700">Your stuff</h3>
       {library.length > 0 ? (
-        <LibraryGrid items={library} existing={existing} onAdd={(l) => add(l)} />
+        <LibraryGrid items={library} existingByTitle={existingByTitle} canRemove={canRemove} onAdd={(l) => add(l)} onRemove={remove} />
       ) : (
         <p className="rounded-xl bg-ink-50 p-4 text-sm text-ink-600">
           Your list is empty. Tap some ideas below (they&apos;ll be saved to <Link href="/me" className="font-medium text-brand-600">your stuff</Link> too).
@@ -103,9 +114,11 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
       )}
       <BoardGameDrawer
         games={gamesByUser.get(meId) ?? []}
-        existing={existing}
+        existingByTitle={existingByTitle}
+        canRemove={canRemove}
         groupSize={groupSize}
         onAdd={(g) => addGame(g)}
+        onRemove={remove}
       />
 
       {friends.map((f) => (
@@ -113,16 +126,20 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
           <h3 className="mb-2 text-sm font-semibold text-ink-700">{f.name}&apos;s stuff</h3>
           <LibraryGrid
             items={f.items}
-            existing={existing}
+            existingByTitle={existingByTitle}
+            canRemove={canRemove}
             ownerName={f.name}
             onAdd={(l) => add(l, { ownerId: f.userId, ownerName: f.name })}
+            onRemove={remove}
           />
           <BoardGameDrawer
             games={gamesByUser.get(f.userId) ?? []}
             ownerName={f.name}
-            existing={existing}
+            existingByTitle={existingByTitle}
+            canRemove={canRemove}
             groupSize={groupSize}
             onAdd={(g) => addGame(g, f.userId, f.name)}
+            onRemove={remove}
           />
         </div>
       ))}
@@ -132,11 +149,21 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
 
       <h3 className="mb-2 mt-6 text-sm font-semibold text-ink-700">Quick ideas</h3>
       <div className="flex flex-wrap gap-2">
-        {suggestions.map((q) => (
-          <Chip key={q.title} disabled={existing.has(q.title.toLowerCase())} onClick={() => add(q, { saveToLibrary: true })} className="disabled:opacity-40">
-            {q.emoji} {q.title}
-          </Chip>
-        ))}
+        {suggestions.map((q) => {
+          const opt = existingByTitle.get(q.title.toLowerCase());
+          const removable = Boolean(opt && canRemove(opt));
+          return (
+            <Chip
+              key={q.title}
+              active={Boolean(opt)}
+              disabled={Boolean(opt) && !removable}
+              onClick={() => (opt ? (removable && remove(opt)) : add(q, { saveToLibrary: true }))}
+              className="disabled:opacity-50"
+            >
+              {q.emoji} {q.title}
+            </Chip>
+          );
+        })}
       </div>
     </Modal>
   );
@@ -145,15 +172,19 @@ export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
 function BoardGameDrawer({
   games,
   ownerName,
-  existing,
+  existingByTitle,
+  canRemove,
   groupSize,
   onAdd,
+  onRemove,
 }: {
   games: BoardGameDTO[];
   ownerName?: string;
-  existing: Set<string>;
+  existingByTitle: Map<string, OptionDTO>;
+  canRemove: (opt: OptionDTO) => boolean;
   groupSize: number;
   onAdd: (g: BoardGameDTO) => void;
+  onRemove: (opt: OptionDTO) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -199,17 +230,23 @@ function BoardGameDrawer({
           ) : (
             <div className="grid max-h-60 gap-1.5 overflow-y-auto sm:grid-cols-2">
               {shown.map((g) => {
-                const added = existing.has(g.title.toLowerCase());
+                const opt = existingByTitle.get(g.title.toLowerCase());
+                const removable = Boolean(opt && canRemove(opt));
                 const players = formatPlayers(g.minPlayers, g.maxPlayers);
                 return (
                   <button
                     key={g.id}
                     type="button"
-                    disabled={added}
-                    onClick={() => onAdd(g)}
+                    disabled={Boolean(opt) && !removable}
+                    onClick={() => (opt ? (removable && onRemove(opt)) : onAdd(g))}
+                    title={opt ? (removable ? "Click to remove from hangout" : `Added by ${opt.addedByName ?? "a friend"}`) : undefined}
                     className={clsx(
-                      "flex items-center gap-2.5 rounded-lg p-2 text-left ring-1 transition",
-                      added ? "bg-emerald-50 ring-emerald-200" : "bg-white ring-ink-200 hover:bg-brand-50/50 hover:ring-brand-300",
+                      "group/item flex items-center gap-2.5 rounded-lg p-2 text-left ring-1 transition",
+                      opt
+                        ? removable
+                          ? "bg-emerald-50 ring-emerald-200 hover:bg-red-50 hover:ring-red-200"
+                          : "bg-emerald-50 ring-emerald-200"
+                        : "bg-white ring-ink-200 hover:bg-brand-50/50 hover:ring-brand-300",
                     )}
                   >
                     {g.thumbnailUrl ? (
@@ -234,7 +271,16 @@ function BoardGameDrawer({
                         {fits(g) && <Badge tone="green" className="px-1.5 py-0 text-[10px]">Fits {groupSize}p</Badge>}
                       </span>
                     </span>
-                    {added && <span className="text-[11px] font-semibold text-emerald-700">✓</span>}
+                    {opt && (
+                      removable ? (
+                        <span className="text-[11px] font-semibold">
+                          <span className="text-emerald-700 group-hover/item:hidden">✓</span>
+                          <span className="hidden text-red-600 group-hover/item:inline">×</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-emerald-700">✓</span>
+                      )
+                    )}
                   </button>
                 );
               })}
@@ -248,37 +294,57 @@ function BoardGameDrawer({
 
 function LibraryGrid({
   items,
-  existing,
+  existingByTitle,
+  canRemove,
   ownerName,
   onAdd,
+  onRemove,
 }: {
   items: LibraryItemDTO[];
-  existing: Set<string>;
+  existingByTitle: Map<string, OptionDTO>;
+  canRemove: (opt: OptionDTO) => boolean;
   ownerName?: string;
   onAdd: (item: LibraryItemDTO) => void;
+  onRemove: (opt: OptionDTO) => void;
 }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {items.map((l) => {
-        const added = existing.has(l.title.toLowerCase());
+        const opt = existingByTitle.get(l.title.toLowerCase());
+        const removable = Boolean(opt && canRemove(opt));
         return (
           <button
             key={l.id}
-            disabled={added}
-            onClick={() => onAdd(l)}
+            type="button"
+            disabled={Boolean(opt) && !removable}
+            onClick={() => (opt ? (removable && onRemove(opt)) : onAdd(l))}
+            title={opt ? (removable ? "Click to remove from hangout" : `Added by ${opt.addedByName ?? "a friend"}`) : undefined}
             className={clsx(
-              "flex items-center gap-3 rounded-xl p-3 text-left ring-1 transition",
-              added ? "bg-emerald-50 ring-emerald-200" : "bg-white ring-ink-200 hover:bg-brand-50/50 hover:ring-brand-300",
+              "group/item flex items-center gap-3 rounded-xl p-3 text-left ring-1 transition",
+              opt
+                ? removable
+                  ? "bg-emerald-50 ring-emerald-200 hover:bg-red-50 hover:ring-red-200"
+                  : "bg-emerald-50 ring-emerald-200"
+                : "bg-white ring-ink-200 hover:bg-brand-50/50 hover:ring-brand-300",
             )}
           >
             <span className="text-2xl">{l.emoji || "✨"}</span>
-            <span className="flex-1">
-              <span className="block text-sm font-medium">{l.title}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{l.title}</span>
               <span className="text-xs text-ink-500">
                 {l.kind === "own" ? `🎒 ${ownerName ? `${ownerName} can` : "I can"} bring it` : `❤️ ${ownerName ? `${ownerName} loves` : "I love"} this`}
               </span>
             </span>
-            <span className="text-xs font-semibold text-emerald-700">{added ? "Added ✓" : ""}</span>
+            {opt && (
+              removable ? (
+                <span className="shrink-0 text-xs font-semibold">
+                  <span className="text-emerald-700 group-hover/item:hidden">Added ✓</span>
+                  <span className="hidden text-red-600 group-hover/item:inline">Remove ×</span>
+                </span>
+              ) : (
+                <span className="shrink-0 text-xs font-semibold text-emerald-700">Added ✓</span>
+              )
+            )}
           </button>
         );
       })}
@@ -302,7 +368,18 @@ export function AddEventsModal({ open, onClose, data, actions }: ModalProps) {
   const [cat, setCat] = useState<CategoryKey | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
   const [view, setView] = useState<"list" | "map">("list");
-  const added = useMemo(() => new Set(data.options.map((o) => o.eventId).filter((x): x is string => Boolean(x))), [data.options]);
+  const meId = data.me!.id;
+  const isHost = data.me!.isHost;
+  const optionByEventId = useMemo(() => {
+    const map = new Map<string, OptionDTO>();
+    for (const o of data.options) if (o.eventId) map.set(o.eventId, o);
+    return map;
+  }, [data.options]);
+  const added = useMemo(() => new Set(optionByEventId.keys()), [optionByEventId]);
+  const removable = useMemo(
+    () => new Set([...optionByEventId.entries()].filter(([, o]) => o.addedBy === meId || isHost).map(([k]) => k)),
+    [optionByEventId, meId, isHost],
+  );
   const days = dateRange(h.startDate, h.endDate);
 
   const filtered = useMemo(() => {
@@ -338,6 +415,13 @@ export function AddEventsModal({ open, onClose, data, actions }: ModalProps) {
       eventId: e.id,
     });
     toast("Added to the hangout");
+  };
+
+  const remove = (e: EventDTO) => {
+    const opt = optionByEventId.get(e.id);
+    if (!opt || (opt.addedBy !== meId && !isHost)) return;
+    actions.removeOption(opt);
+    toast("Removed from hangout");
   };
 
   return (
@@ -406,11 +490,17 @@ export function AddEventsModal({ open, onClose, data, actions }: ModalProps) {
             : "Nothing matches those filters."}
         </p>
       ) : view === "map" ? (
-        <EventMap events={filtered.slice(0, 200)} onAdd={add} addedIds={added} className="h-[420px]" />
+        <EventMap events={filtered.slice(0, 200)} onAdd={add} onRemove={remove} addedIds={added} removableIds={removable} className="h-[420px]" />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {filtered.slice(0, 120).map((e) => (
-            <EventCard key={e.id} event={e} onAdd={add} added={added.has(e.id)} />
+            <EventCard
+              key={e.id}
+              event={e}
+              onAdd={add}
+              onRemove={removable.has(e.id) ? remove : undefined}
+              added={added.has(e.id)}
+            />
           ))}
         </div>
       )}

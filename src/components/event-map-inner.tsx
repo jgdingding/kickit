@@ -16,7 +16,9 @@ const SF_CENTER: [number, number] = [37.7749, -122.4194];
 export type EventMapProps = {
   events: EventDTO[];
   onAdd?: (e: EventDTO) => void;
+  onRemove?: (e: EventDTO) => void;
   addedIds?: Set<string>;
+  removableIds?: Set<string>;
   className?: string;
 };
 
@@ -36,7 +38,7 @@ function markerIcon(emoji: string, approx: boolean, active: boolean) {
   });
 }
 
-export default function EventMapInner({ events, onAdd, addedIds, className }: EventMapProps) {
+export default function EventMapInner({ events, onAdd, onRemove, addedIds, removableIds, className }: EventMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
@@ -140,6 +142,7 @@ export default function EventMapInner({ events, onAdd, addedIds, className }: Ev
 
   const price = selected ? formatPrice(selected) : null;
   const added = selected ? addedIds?.has(selected.id) : false;
+  const canRemove = Boolean(selected && onRemove && (!removableIds || removableIds.has(selected.id)));
 
   return (
     <div className={clsx("relative isolate overflow-hidden rounded-2xl bg-ink-100 ring-1 ring-ink-200/80", className ?? "h-[66vh] min-h-[440px]")}>
@@ -199,15 +202,26 @@ export default function EventMapInner({ events, onAdd, addedIds, className }: Ev
                 {onAdd && (
                   <button
                     type="button"
-                    onClick={() => onAdd(selected)}
-                    disabled={added}
+                    onClick={() => (added ? (canRemove && onRemove?.(selected)) : onAdd(selected))}
+                    disabled={added && !canRemove}
                     className={clsx(
-                      "flex h-7 items-center gap-1 rounded-full px-3 text-xs font-semibold transition active:scale-95",
-                      added ? "bg-emerald-100 text-emerald-800" : "bg-ink-900 text-white hover:bg-ink-700",
+                      "group/btn flex h-7 items-center gap-1 rounded-full px-3 text-xs font-semibold transition active:scale-95",
+                      added
+                        ? canRemove
+                          ? "bg-emerald-100 text-emerald-800 hover:bg-red-100 hover:text-red-700"
+                          : "bg-emerald-100 text-emerald-800"
+                        : "bg-ink-900 text-white hover:bg-ink-700",
                     )}
                   >
                     {added ? (
-                      "Added ✓"
+                      canRemove ? (
+                        <>
+                          <span className="group-hover/btn:hidden">Added ✓</span>
+                          <span className="hidden group-hover/btn:inline">Remove ×</span>
+                        </>
+                      ) : (
+                        "Added ✓"
+                      )
                     ) : (
                       <>
                         <Plus className="size-3.5" /> Add

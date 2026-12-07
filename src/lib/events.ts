@@ -1,7 +1,7 @@
 import { and, asc, eq, gte, ilike, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { getDb, schema } from "@/db";
-import { categorizeEvent } from "@/lib/categories";
+import { categorizeEvent, isDaytime } from "@/lib/categories";
 import { approximateCoords, deriveLocation, sanitizeBayAreaCoords } from "@/lib/geo";
 import type { ScrapedEvent } from "@/lib/scrapers/types";
 import { addDays, todayLA } from "@/lib/time";
@@ -73,12 +73,17 @@ export async function queryEvents(f: EventFilters): Promise<EventDTO[]> {
     .limit(Math.min(f.limit ?? 300, 1000));
 
   const enriched: EventDTO[] = rows.map((r) => {
+    // Re-categorize any stale DB row that was tagged nightlife despite starting during the day.
+    const category =
+      r.category === "nightlife" && isDaytime(r.startTime)
+        ? categorizeEvent([r.title, r.description?.slice(0, 300)], { startTime: r.startTime })
+        : r.category;
     const exact = sanitizeBayAreaCoords(r.lat, r.lng);
     if (exact) {
-      return { ...r, lat: exact.lat, lng: exact.lng, coordsApproximate: false };
+      return { ...r, category, lat: exact.lat, lng: exact.lng, coordsApproximate: false };
     }
     const approx = approximateCoords(r.neighborhood, r.area, r.id);
-    return { ...r, lat: approx?.lat ?? null, lng: approx?.lng ?? null, coordsApproximate: approx != null };
+    return { ...r, category, lat: approx?.lat ?? null, lng: approx?.lng ?? null, coordsApproximate: approx != null };
   });
 
   return dedupeByTitle(enriched);

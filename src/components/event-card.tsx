@@ -36,12 +36,14 @@ export function EventImage({ src, emoji, className }: { src: string | null; emoj
 export function EventCard({
   event: e,
   onAdd,
+  onRemove,
   added,
   compact,
   showDate = true,
 }: {
   event: EventDTO;
   onAdd?: (e: EventDTO) => void;
+  onRemove?: (e: EventDTO) => void;
   added?: boolean;
   compact?: boolean;
   showDate?: boolean;
@@ -98,14 +100,29 @@ export function EventCard({
           </a>
           {onAdd && (
             <button
-              onClick={() => onAdd(e)}
-              disabled={added}
+              type="button"
+              onClick={() => (added ? onRemove?.(e) : onAdd(e))}
+              disabled={added && !onRemove}
+              title={added && onRemove ? "Click to remove from hangout" : undefined}
               className={clsx(
-                "flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition active:scale-95",
-                added ? "bg-emerald-100 text-emerald-800" : "bg-ink-900 text-white hover:bg-ink-700",
+                "group/btn flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition active:scale-95",
+                added
+                  ? onRemove
+                    ? "bg-emerald-100 text-emerald-800 hover:bg-red-100 hover:text-red-700"
+                    : "bg-emerald-100 text-emerald-800"
+                  : "bg-ink-900 text-white hover:bg-ink-700",
               )}
             >
-              {added ? "Added ✓" : (
+              {added ? (
+                onRemove ? (
+                  <>
+                    <span className="group-hover/btn:hidden">Added ✓</span>
+                    <span className="hidden group-hover/btn:inline">Remove ×</span>
+                  </>
+                ) : (
+                  "Added ✓"
+                )
+              ) : (
                 <>
                   <Plus className="size-3.5" /> Add
                 </>
