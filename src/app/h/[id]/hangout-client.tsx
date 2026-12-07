@@ -15,6 +15,7 @@ import {
   Trash2,
   Unlock,
   Users,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -205,6 +206,31 @@ export function HangoutClient() {
     [data],
   );
 
+  const removeParticipant = (userId: string, name: string) => {
+    const prev = data;
+    mutate(
+      (cur) =>
+        cur
+          ? {
+              ...cur,
+              participants: cur.participants.filter((p) => p.userId !== userId),
+              groupLibrary: cur.groupLibrary.filter((g) => g.userId !== userId),
+              groupBoardGames: cur.groupBoardGames.filter((g) => g.userId !== userId),
+              options: cur.options.map((o) => ({ ...o, votes: o.votes.filter((v) => v.userId !== userId) })),
+            }
+          : cur,
+      { revalidate: false },
+    );
+    setInFlight((n) => n + 1);
+    void api("DELETE", `/api/hangouts/${id}/participants/${userId}`)
+      .then(() => toast(`Removed ${name}`))
+      .catch((err: Error) => {
+        if (prev) mutate(prev, { revalidate: false });
+        toast(err.message || "Couldn't remove guest", "error");
+      })
+      .finally(() => setInFlight((n) => Math.max(0, n - 1)));
+  };
+
   if (isLoading && !data) return <PageSkeleton />;
   if (error || !data)
     return (
@@ -223,7 +249,7 @@ export function HangoutClient() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6">
-      <HangoutHeader data={data} responded={rec?.responded ?? []} reload={() => mutate()} />
+      <HangoutHeader data={data} responded={rec?.responded ?? []} reload={() => mutate()} onRemoveGuest={removeParticipant} />
 
       {created && <InviteCallout id={h.id} />}
 
@@ -315,7 +341,17 @@ export function useShare() {
   };
 }
 
-function HangoutHeader({ data, responded, reload }: { data: HangoutDTO; responded: string[]; reload: () => void }) {
+function HangoutHeader({
+  data,
+  responded,
+  reload,
+  onRemoveGuest,
+}: {
+  data: HangoutDTO;
+  responded: string[];
+  reload: () => void;
+  onRemoveGuest: (userId: string, name: string) => void;
+}) {
   const h = data.hangout;
   const share = useShare();
   const [menu, setMenu] = useState(false);
@@ -371,21 +407,37 @@ function HangoutHeader({ data, responded, reload }: { data: HangoutDTO; responde
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {data.participants.map((p) => {
           const done = responded.includes(p.userId);
+          const canKick = Boolean(data.me?.isHost && !p.isHost);
           return (
-          <span
-            key={p.userId}
-            className={clsx(
-              "inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-sm ring-1",
-              done ? "bg-white ring-ink-200" : "bg-ink-100/60 text-ink-500 ring-transparent",
-            )}
-            title={done ? "Added availability" : "Hasn't added availability yet"}
-          >
-            <Avatar name={p.name} seed={p.userId} src={p.avatarUrl} size="sm" />
-            {p.name}
-            {p.userId === data.me?.id && <span className="text-ink-400">(you)</span>}
-            {p.isHost && <Badge tone="brand" className="ml-0.5">host</Badge>}
-            {done ? <Check className="size-3.5 text-emerald-600" /> : <span className="text-xs">…</span>}
-          </span>
+            <span
+              key={p.userId}
+              className={clsx(
+                "group inline-flex items-center gap-1.5 rounded-full py-1 pl-1 text-sm ring-1",
+                canKick ? "pr-1.5" : "pr-2.5",
+                done ? "bg-white ring-ink-200" : "bg-ink-100/60 text-ink-500 ring-transparent",
+              )}
+              title={done ? "Added availability" : "Hasn't added availability yet"}
+            >
+              <Avatar name={p.name} seed={p.userId} src={p.avatarUrl} size="sm" />
+              {p.name}
+              {p.userId === data.me?.id && <span className="text-ink-400">(you)</span>}
+              {p.isHost && <Badge tone="brand" className="ml-0.5">host</Badge>}
+              {done ? <Check className="size-3.5 text-emerald-600" /> : <span className="text-xs">…</span>}
+              {canKick && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirm(`Remove ${p.name} from this hangout?`)) return;
+                    onRemoveGuest(p.userId, p.name);
+                  }}
+                  title={`Remove ${p.name}`}
+                  aria-label={`Remove ${p.name}`}
+                  className="ml-0.5 flex size-5 items-center justify-center rounded-full text-ink-400 transition hover:bg-red-100 hover:text-red-600"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </span>
           );
         })}
         {host && data.participants.length === 1 && (
