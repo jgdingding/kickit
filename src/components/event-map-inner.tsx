@@ -60,9 +60,14 @@ export default function EventMapInner({ events, onAdd, addedIds, className }: Ev
       zoomControl: true,
       scrollWheelZoom: true,
     });
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
+    // Minimalist light-gray canvas + subtle city/neighborhood labels (no street-name clutter or API key).
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+      maxZoom: 16,
+    }).addTo(map);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 16,
+      zIndex: 2,
     }).addTo(map);
     const layer = L.layerGroup().addTo(map);
     map.on("click", () => setSelectedId(null));
