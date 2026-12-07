@@ -442,12 +442,13 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
   const set = (k: keyof typeof EMPTY, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const days = dateRange(data.hangout.startDate, data.hangout.endDate);
 
-  const unfurl = async () => {
-    if (!form.url.trim()) return;
+  const unfurl = async (targetUrl?: string) => {
+    const raw = (targetUrl ?? form.url).trim();
+    if (!raw) return;
     setFetching(true);
     setNote(null);
     try {
-      const r = await api<Partial<UnfurlResult> & { error?: string }>("POST", "/api/unfurl", { url: form.url.trim() });
+      const r = await api<Partial<UnfurlResult> & { error?: string }>("POST", "/api/unfurl", { url: raw });
       if (r.error) setNote(r.error);
       setForm((f) => ({
         ...f,
@@ -460,7 +461,7 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
         endTime: r.endTime ?? f.endTime,
         priceText: r.priceText ?? f.priceText,
       }));
-      if (!r.error && !r.title) setNote("Couldn't find details. Fill them in below.");
+      if (!r.error && !r.title) setNote("Couldn't find a title on that page—fill in the details below.");
     } catch (err) {
       setNote((err as Error).message);
     } finally {
@@ -503,15 +504,38 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
       }
     >
       <div className="space-y-4">
-        <Field label="Link (optional)" hint="Instagram post, Eventbrite, Partiful, a restaurant… we'll try to fill in details.">
+        <Field label="Link (optional)" hint="Instagram post, Eventbrite, Partiful, a restaurant… paste a URL and we'll pull what we can.">
           <div className="flex gap-2">
-            <Input value={form.url} onChange={(e) => set("url", e.target.value)} placeholder="https://instagram.com/p/…" inputMode="url" />
-            <Button variant="secondary" onClick={unfurl} loading={fetching} disabled={!form.url.trim()} className="h-11 shrink-0">
+            <Input
+              value={form.url}
+              onChange={(e) => set("url", e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData("text").trim();
+                if (/^https?:\/\//i.test(pasted) && !form.title.trim()) {
+                  set("url", pasted);
+                  e.preventDefault();
+                  void unfurl(pasted);
+                }
+              }}
+              placeholder="https://instagram.com/p/…"
+              inputMode="url"
+            />
+            <Button variant="secondary" onClick={() => unfurl()} loading={fetching} disabled={!form.url.trim()} className="h-11 shrink-0">
               <Wand2 className="size-4" /> Fetch
             </Button>
           </div>
         </Field>
         {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">{note}</p>}
+        {form.imageUrl && (
+          <div className="flex items-center gap-3 rounded-xl bg-ink-50 p-2.5 ring-1 ring-ink-200/70">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={form.imageUrl} alt="" className="size-12 shrink-0 rounded-lg object-cover" />
+            <span className="flex-1 truncate text-xs text-ink-600">Preview image loaded</span>
+            <button type="button" onClick={() => set("imageUrl", "")} className="text-xs text-ink-400 hover:text-ink-700">
+              Remove
+            </button>
+          </div>
+        )}
         <div className="flex gap-2">
           <Field label="Emoji" className="w-20">
             <Input value={form.emoji} onChange={(e) => set("emoji", e.target.value)} placeholder="🌮" maxLength={4} className="text-center" />
@@ -532,6 +556,11 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
                 {formatDate(d)}
               </Chip>
             ))}
+            {form.date && !days.includes(form.date) && (
+              <Chip active onClick={() => set("date", "")} className="h-8 text-xs">
+                {formatDate(form.date)} ×
+              </Chip>
+            )}
           </div>
           {form.date && (
             <div className="mt-2 grid grid-cols-2 gap-2">
