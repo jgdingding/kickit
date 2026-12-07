@@ -13,15 +13,32 @@ import {
 } from "drizzle-orm/pg-core";
 
 /**
- * Soft accounts: a display name + a secret token stored in an httpOnly cookie.
- * We only persist a SHA-256 hash of the token.
+ * Accounts: either a passwordless guest ("soft account") or linked to Google OAuth.
+ * `tokenHash` holds the original guest/claim token hash; additional device sessions
+ * live in `sessions`.
  */
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   tokenHash: text("token_hash").notNull().unique(),
+  googleSub: text("google_sub").unique(),
+  email: text("email"),
+  avatarUrl: text("avatar_url"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Multi-device session tokens (used by Google sign-in; guests also use users.token_hash). */
+export const sessions = pgTable(
+  "sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
 
 /** A user's personal library: gear they own or activities they love. */
 export const userActivities = pgTable(
@@ -174,8 +191,43 @@ export const scrapeRuns = pgTable("scrape_runs", {
   error: text("error"),
 });
 
+/** Sub-table of a user's "Board games" category (imported from BoardGameGeek or added manually). */
+export const boardGames = pgTable(
+  "board_games",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bggId: integer("bgg_id"),
+    title: text("title").notNull(),
+    year: integer("year"),
+    minPlayers: integer("min_players"),
+    maxPlayers: integer("max_players"),
+    playingTime: integer("playing_time"),
+    rating: real("rating"),
+    thumbnailUrl: text("thumbnail_url"),
+    url: text("url"),
+    source: text("source").$type<"bgg" | "csv" | "manual">().notNull().default("manual"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("board_games_user_idx").on(t.userId),
+    uniqueIndex("board_games_user_bgg_uid").on(t.userId, t.bggId),
+  ],
+);
+
+/** Cached venue/address geocoding results so Nominatim is only queried once per unique address. */
+export const venueGeocodes = pgTable("venue_geocodes", {
+  key: text("key").primaryKey(),
+  lat: real("lat"),
+  lng: real("lng"),
+  geocodedAt: timestamp("geocoded_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type User = typeof users.$inferSelect;
 export type UserActivity = typeof userActivities.$inferSelect;
+export type BoardGameRow = typeof boardGames.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type NewEventRow = typeof events.$inferInsert;
 export type Hangout = typeof hangouts.$inferSelect;

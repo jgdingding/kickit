@@ -25,6 +25,32 @@ export const CreateHangoutBody = z
   .refine((b) => b.endDate >= b.startDate, { message: "End date must be after start date", path: ["endDate"] })
   .refine((b) => b.dayEndMin > b.dayStartMin, { message: "Day end must be after day start", path: ["dayEndMin"] });
 
+export const BoardGameBody = z.object({
+  title: z.string().trim().min(1).max(120),
+  year: z.number().int().min(1800).max(2100).nullish(),
+  minPlayers: z.number().int().min(1).max(99).nullish(),
+  maxPlayers: z.number().int().min(1).max(99).nullish(),
+  playingTime: z.number().int().min(1).max(1440).nullish(),
+  url: z.string().trim().url().max(500).nullish().or(z.literal("")),
+});
+
+export const BggImportBody = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("collection"),
+    username: z.string().trim().min(1).max(60),
+    ownedOnly: z.boolean().default(true),
+  }),
+  z.object({
+    mode: z.literal("geeklist"),
+    geeklist: z.string().trim().min(1).max(200),
+  }),
+  z.object({
+    mode: z.literal("csv"),
+    csv: z.string().min(1).max(2_000_000),
+    ownedOnly: z.boolean().default(true),
+  }),
+]);
+
 export const OptionBody = z.object({
   type: z.enum(["library", "event", "link", "custom"]),
   title: z.string().trim().min(1).max(140),

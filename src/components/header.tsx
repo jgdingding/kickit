@@ -66,7 +66,7 @@ export function Header() {
             aria-label="My stuff"
           >
             {user ? (
-              <Avatar name={user.name} seed={user.id} size="sm" />
+              <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="sm" />
             ) : (
               <span className="flex size-7 items-center justify-center rounded-full bg-ink-200 text-xs">🙂</span>
             )}

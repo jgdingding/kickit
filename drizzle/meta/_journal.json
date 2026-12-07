@@ -15,6 +15,13 @@
       "when": 1796493963187,
       "tag": "0001_option_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796605708230,
+      "tag": "0002_oauth_bgg_map",
+      "breakpoints": true
     }
   ]
 }

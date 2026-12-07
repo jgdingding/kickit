@@ -3,21 +3,26 @@
 import clsx from "clsx";
 import { ArrowLeftRight, Check, Link2, LogOut, Pencil, Plus, Trash2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { KeyedMutator } from "swr";
+import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Avatar, Button, Card, Chip, Input, useToast } from "@/components/ui";
+import { Avatar, Badge, Button, Card, Chip, Input, useToast } from "@/components/ui";
 import { APP_NAME } from "@/lib/brand";
 import { QUICK_ACTIVITIES } from "@/lib/categories";
 import { api, useMe } from "@/lib/client";
-import type { LibraryItemDTO } from "@/lib/types";
+import type { BoardGameDTO, LibraryItemDTO, MeDTO, MeUserDTO } from "@/lib/types";
+import { BoardGamesSection } from "./board-games-section";
 
 export function MeClient() {
-  const { user, library, isLoading, mutate } = useMe();
+  const { user, library, boardGames, googleEnabled, bggApiEnabled, isLoading, mutate } = useMe();
   const params = useSearchParams();
   const toast = useToast();
 
   if (isLoading) return <PageSkeleton />;
+
+  const oauthStatus = params.get("oauth");
 
   if (!user) {
     return (
@@ -25,78 +30,298 @@ export function MeClient() {
         {params.get("claim") === "invalid" && (
           <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">That login link isn&apos;t valid anymore.</p>
         )}
+        {oauthStatus === "failed" && (
+          <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">Google sign-in didn&apos;t complete. Try again or continue as a guest.</p>
+        )}
         <Card className="p-6 sm:p-8">
           <div className="text-4xl">👋</div>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight">What should we call you?</h1>
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight">Sign in or jump right in</h1>
           <p className="mt-1 text-sm text-ink-500">
-            No password needed. We&apos;ll remember you on this device, and you can add your favorite activities next.
+            Save your favorite activities, gear, and board games once so they&apos;re ready for every hangout.
           </p>
-          <div className="mt-5">
-            <NameForm cta="Let's go" onDone={() => mutate()} />
+
+          {googleEnabled && (
+            <>
+              <div className="mt-5">
+                <GoogleButton next="/me" className="w-full" />
+              </div>
+              <div className="my-5 flex items-center gap-3 text-xs text-ink-400">
+                <span className="h-px flex-1 bg-ink-200" />
+                <span>or continue as guest</span>
+                <span className="h-px flex-1 bg-ink-200" />
+              </div>
+            </>
+          )}
+
+          <div className={googleEnabled ? "" : "mt-5"}>
+            <NameForm cta="Continue" onDone={() => mutate()} autoFocus={!googleEnabled} />
           </div>
         </Card>
       </div>
     );
   }
 
-  return <Profile user={user} library={library} reload={() => mutate()} toast={toast} welcomeBack={params.get("welcome") === "back"} />;
+  return (
+    <Profile
+      user={user}
+      library={library}
+      boardGames={boardGames}
+      googleEnabled={googleEnabled}
+      bggApiEnabled={bggApiEnabled}
+      mutate={mutate}
+      toast={toast}
+      welcomeBack={params.get("welcome") === "back"}
+      oauthStatus={oauthStatus}
+    />
+  );
 }
 
 function Profile({
   user,
   library,
-  reload,
+  boardGames,
+  googleEnabled,
+  bggApiEnabled,
+  mutate,
   toast,
   welcomeBack,
+  oauthStatus,
 }: {
-  user: { id: string; name: string };
+  user: MeUserDTO;
   library: LibraryItemDTO[];
-  reload: () => void;
+  boardGames: BoardGameDTO[];
+  googleEnabled: boolean;
+  bggApiEnabled: boolean;
+  mutate: KeyedMutator<MeDTO>;
   toast: ReturnType<typeof useToast>;
   welcomeBack: boolean;
+  oauthStatus: string | null;
 }) {
   const [editingName, setEditingName] = useState(false);
   const [name, setName] = useState(user.name);
   const [title, setTitle] = useState("");
   const [emoji, setEmoji] = useState("");
   const [kind, setKind] = useState<"own" | "love">("own");
-  const [busy, setBusy] = useState(false);
+  const [gamesExpanded, setGamesExpanded] = useState(boardGames.length > 0);
+  const shelfRef = useRef<HTMLDivElement>(null);
+
+  // Maps temporary optimistic IDs -> promises resolving to real DB IDs (so rapid add-then-remove never races).
+  const pendingActivityIds = useRef(new Map<string, Promise<string | null>>());
+  const pendingGameIds = useRef(new Map<string, Promise<string | null>>());
+  const tmpSeq = useRef(0);
 
   const byTitle = new Map(library.map((l) => [l.title.toLowerCase(), l]));
   const own = library.filter((l) => l.kind === "own");
   const love = library.filter((l) => l.kind === "love");
 
-  const add = async (item: { title: string; emoji?: string | null; category?: string | null; kind: "own" | "love" }) => {
-    await api("POST", "/api/me/activities", item);
-    reload();
+  // --- Optimistic, fire-and-forget profile mutations (0ms UI latency) ---
+
+  const add = (item: { title: string; emoji?: string | null; category?: string | null; kind: "own" | "love" }) => {
+    const tempId = `tmp_${++tmpSeq.current}`;
+    const optimistic: LibraryItemDTO = {
+      id: tempId,
+      title: item.title,
+      emoji: item.emoji ?? null,
+      category: item.category ?? null,
+      kind: item.kind,
+      notes: null,
+    };
+    // Update UI immediately without waiting on network.
+    mutate((cur) => (cur ? { ...cur, library: [...cur.library, optimistic] } : cur), { revalidate: false });
+
+    const req = api<{ item: LibraryItemDTO }>("POST", "/api/me/activities", item)
+      .then(({ item: saved }) => {
+        // Swap tempId for real id (unless the user already deleted it optimistically).
+        mutate(
+          (cur) =>
+            cur
+              ? { ...cur, library: cur.library.map((x) => (x.id === tempId ? saved : x)) }
+              : cur,
+          { revalidate: false },
+        );
+        return saved.id;
+      })
+      .catch((err: Error) => {
+        mutate((cur) => (cur ? { ...cur, library: cur.library.filter((x) => x.id !== tempId) } : cur), { revalidate: false });
+        toast(err.message || "Couldn't save activity", "error");
+        return null;
+      })
+      .finally(() => {
+        pendingActivityIds.current.delete(tempId);
+      });
+    pendingActivityIds.current.set(tempId, req);
   };
-  const remove = async (id: string) => {
-    await api("DELETE", `/api/me/activities/${id}`);
-    reload();
+
+  const remove = (id: string) => {
+    const prev = library.find((x) => x.id === id);
+    mutate((cur) => (cur ? { ...cur, library: cur.library.filter((x) => x.id !== id) } : cur), { revalidate: false });
+
+    const run = async () => {
+      const pending = pendingActivityIds.current.get(id);
+      const realId = pending ? await pending : id;
+      if (!realId) return;
+      try {
+        await api("DELETE", `/api/me/activities/${realId}`);
+      } catch (err) {
+        if (prev) {
+          mutate((cur) => (cur ? { ...cur, library: [...cur.library, prev] } : cur), { revalidate: false });
+        }
+        toast((err as Error).message || "Couldn't remove activity", "error");
+      }
+    };
+    void run();
   };
-  const swap = async (item: LibraryItemDTO) => {
-    await api("PATCH", `/api/me/activities/${item.id}`, { kind: item.kind === "own" ? "love" : "own" });
-    reload();
+
+  const swap = (item: LibraryItemDTO) => {
+    const nextKind: "own" | "love" = item.kind === "own" ? "love" : "own";
+    mutate(
+      (cur) =>
+        cur
+          ? { ...cur, library: cur.library.map((x) => (x.id === item.id ? { ...x, kind: nextKind } : x)) }
+          : cur,
+      { revalidate: false },
+    );
+
+    const run = async () => {
+      const pending = pendingActivityIds.current.get(item.id);
+      const realId = pending ? await pending : item.id;
+      if (!realId) return;
+      try {
+        await api("PATCH", `/api/me/activities/${realId}`, { kind: nextKind });
+      } catch (err) {
+        mutate(
+          (cur) =>
+            cur
+              ? { ...cur, library: cur.library.map((x) => (x.id === realId || x.id === item.id ? { ...x, kind: item.kind } : x)) }
+              : cur,
+          { revalidate: false },
+        );
+        toast((err as Error).message || "Couldn't update activity", "error");
+      }
+    };
+    void run();
+  };
+
+  const addBoardGame = (game: { title: string; minPlayers?: number | null; maxPlayers?: number | null; playingTime?: number | null }) => {
+    const tempId = `tmpg_${++tmpSeq.current}`;
+    const optimistic: BoardGameDTO = {
+      id: tempId,
+      bggId: null,
+      title: game.title,
+      year: null,
+      minPlayers: game.minPlayers ?? null,
+      maxPlayers: game.maxPlayers ?? null,
+      playingTime: game.playingTime ?? null,
+      rating: null,
+      thumbnailUrl: null,
+      url: null,
+      source: "manual",
+    };
+    const needsParent = !library.some((a) => /board\s*game/i.test(a.title));
+    mutate(
+      (cur) =>
+        cur
+          ? {
+              ...cur,
+              boardGames: [...cur.boardGames, optimistic].sort((a, b) => a.title.localeCompare(b.title)),
+            }
+          : cur,
+      { revalidate: false },
+    );
+    const req = api<{ game: BoardGameDTO }>("POST", "/api/me/board-games", game)
+      .then(({ game: saved }) => {
+        mutate(
+          (cur) =>
+            cur
+              ? {
+                  ...cur,
+                  boardGames: cur.boardGames.map((x) => (x.id === tempId ? saved : x)),
+                }
+              : cur,
+          { revalidate: needsParent },
+        );
+        return saved.id;
+      })
+      .catch((err: Error) => {
+        mutate((cur) => (cur ? { ...cur, boardGames: cur.boardGames.filter((x) => x.id !== tempId) } : cur), { revalidate: false });
+        toast(err.message || "Couldn't add game", "error");
+        return null;
+      })
+      .finally(() => {
+        pendingGameIds.current.delete(tempId);
+      });
+    pendingGameIds.current.set(tempId, req);
+  };
+
+  const removeBoardGame = (id: string) => {
+    const prev = boardGames.find((g) => g.id === id);
+    mutate((cur) => (cur ? { ...cur, boardGames: cur.boardGames.filter((g) => g.id !== id) } : cur), { revalidate: false });
+    const run = async () => {
+      const pending = pendingGameIds.current.get(id);
+      const realId = pending ? await pending : id;
+      if (!realId) return;
+      try {
+        await api("DELETE", `/api/me/board-games/${realId}`);
+      } catch (err) {
+        if (prev) {
+          mutate(
+            (cur) => (cur ? { ...cur, boardGames: [...cur.boardGames, prev].sort((a, b) => a.title.localeCompare(b.title)) } : cur),
+            { revalidate: false },
+          );
+        }
+        toast((err as Error).message || "Couldn't remove game", "error");
+      }
+    };
+    void run();
+  };
+
+  const openShelf = () => {
+    setGamesExpanded(true);
+    setTimeout(() => shelfRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
   };
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
       {welcomeBack && (
-        <p className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">Welcome back, {user.name}! You&apos;re signed in on this device.</p>
+        <p className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          Welcome back, {user.name}! You&apos;re signed in on this device.
+        </p>
+      )}
+      {oauthStatus === "linked" && (
+        <p className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          Google account linked! All your existing hangouts and activities are synced.
+        </p>
+      )}
+      {oauthStatus === "signed_in" && (
+        <p className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          Signed in with Google as {user.name}.
+        </p>
+      )}
+      {oauthStatus === "failed" && (
+        <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+          Couldn&apos;t finish Google sign-in. Try again in a moment.
+        </p>
       )}
 
       {/* Identity */}
       <div className="flex items-center gap-4">
-        <Avatar name={user.name} seed={user.id} size="lg" />
+        <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="lg" />
         {editingName ? (
           <form
             className="flex flex-1 gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!name.trim()) return;
-              await api("POST", "/api/me", { name: name.trim() });
+              const nextName = name.trim();
+              if (!nextName) return;
+              const prevName = user.name;
               setEditingName(false);
-              reload();
+              mutate((cur) => (cur?.user ? { ...cur, user: { ...cur.user, name: nextName } } : cur), { revalidate: false });
+              try {
+                await api("POST", "/api/me", { name: nextName });
+              } catch (err) {
+                mutate((cur) => (cur?.user ? { ...cur, user: { ...cur.user, name: prevName } } : cur), { revalidate: false });
+                toast((err as Error).message, "error");
+              }
             }}
           >
             <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={40} className="max-w-xs" />
@@ -106,13 +331,24 @@ function Profile({
           </form>
         ) : (
           <div className="flex-1">
-            <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            <h1 className="flex flex-wrap items-center gap-2 text-2xl font-semibold tracking-tight">
               {user.name}
-              <button onClick={() => setEditingName(true)} className="rounded-full p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700" aria-label="Edit name">
+              <button
+                onClick={() => {
+                  setName(user.name);
+                  setEditingName(true);
+                }}
+                className="rounded-full p-1.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+                aria-label="Edit name"
+              >
                 <Pencil className="size-4" />
               </button>
+              {user.hasGoogle && <Badge tone="green">Google</Badge>}
             </h1>
-            <p className="text-sm text-ink-500">Your activities show up as options whenever you join a hangout.</p>
+            <p className="text-sm text-ink-500">
+              {user.email ? `${user.email} · ` : ""}
+              Your activities show up as options whenever you join a hangout.
+            </p>
           </div>
         )}
       </div>
@@ -125,11 +361,7 @@ function Profile({
           {QUICK_ACTIVITIES.map((q) => {
             const existing = byTitle.get(q.title.toLowerCase());
             return (
-              <Chip
-                key={q.title}
-                active={!!existing}
-                onClick={() => (existing ? remove(existing.id) : add(q))}
-              >
+              <Chip key={q.title} active={!!existing} onClick={() => (existing ? remove(existing.id) : add(q))}>
                 <span>{q.emoji}</span>
                 {q.title}
                 <span className="text-xs opacity-60">{q.kind === "own" ? "🎒" : "❤️"}</span>
@@ -140,19 +372,12 @@ function Profile({
 
         <form
           className="mt-5 flex flex-col gap-2 border-t border-ink-100 pt-5 sm:flex-row sm:items-center"
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
             if (!title.trim()) return;
-            setBusy(true);
-            try {
-              await add({ title: title.trim(), emoji: emoji.trim() || null, kind });
-              setTitle("");
-              setEmoji("");
-            } catch (err) {
-              toast((err as Error).message, "error");
-            } finally {
-              setBusy(false);
-            }
+            add({ title: title.trim(), emoji: emoji.trim() || null, kind });
+            setTitle("");
+            setEmoji("");
           }}
         >
           <div className="flex gap-2 sm:flex-1">
@@ -175,7 +400,7 @@ function Profile({
                 </button>
               ))}
             </div>
-            <Button type="submit" loading={busy} disabled={!title.trim()} className="h-11">
+            <Button type="submit" disabled={!title.trim()} className="h-11">
               <Plus className="size-4" /> Add
             </Button>
           </div>
@@ -184,17 +409,55 @@ function Profile({
 
       {/* Lists */}
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        <LibraryList title="🎒 Gear I own" items={own} onRemove={remove} onSwap={swap} empty="Paddles, games, a projector? Add what you can bring." />
-        <LibraryList title="❤️ Things I love" items={love} onRemove={remove} onSwap={swap} empty="Hikes, karaoke, brunch… what are you always down for?" />
+        <LibraryList
+          title="🎒 Gear I own"
+          items={own}
+          onRemove={remove}
+          onSwap={swap}
+          boardGameCount={boardGames.length}
+          onOpenShelf={openShelf}
+          empty="Paddles, games, a projector? Add what you can bring."
+        />
+        <LibraryList
+          title="❤️ Things I love"
+          items={love}
+          onRemove={remove}
+          onSwap={swap}
+          empty="Hikes, karaoke, brunch… what are you always down for?"
+        />
       </div>
 
-      {/* Devices */}
+      {/* Board games sub-table */}
+      <div ref={shelfRef}>
+        <BoardGamesSection
+          games={boardGames}
+          bggApiEnabled={bggApiEnabled}
+          onAddManual={addBoardGame}
+          onRemove={removeBoardGame}
+          onImported={(list) => {
+            mutate((cur) => (cur ? { ...cur, boardGames: list } : cur), { revalidate: true });
+          }}
+          expanded={gamesExpanded}
+          onToggleExpand={() => setGamesExpanded((e) => !e)}
+        />
+      </div>
+
+      {/* Account & Devices */}
       <Card className="mt-6 p-5">
         <h2 className="font-semibold">Use {APP_NAME} on another device</h2>
-        <p className="mt-1 text-sm text-ink-500">
-          Open your personal login link on your phone or laptop to sign in there too. Keep it private: anyone with the link can act as you.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        {user.hasGoogle ? (
+          <p className="mt-1 text-sm text-ink-500">
+            Your profile is linked to Google (<b>{user.email}</b>). Just click <b>Continue with Google</b> on any phone or laptop.
+          </p>
+        ) : (
+          <p className="mt-1 text-sm text-ink-500">
+            {googleEnabled
+              ? "Link your Google account so you can sign in anywhere, or copy your personal guest link."
+              : "Open your personal login link on your phone or laptop to sign in there too. Keep it private: anyone with the link can act as you."}
+          </p>
+        )}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {!user.hasGoogle && googleEnabled && <GoogleButton next="/me" label="Link Google account" />}
           <Button
             variant="secondary"
             onClick={async () => {
@@ -207,14 +470,17 @@ function Profile({
               }
             }}
           >
-            <Link2 className="size-4" /> Copy my login link
+            <Link2 className="size-4" /> Copy guest login link
           </Button>
           <Button
             variant="ghost"
             onClick={async () => {
-              if (!confirm("Sign out on this device? You'll need your login link to get back in.")) return;
+              const msg = user.hasGoogle
+                ? "Sign out on this device? You can sign back in with Google anytime."
+                : "Sign out on this device? You'll need your login link to get back in.";
+              if (!confirm(msg)) return;
               await api("DELETE", "/api/me");
-              reload();
+              mutate();
             }}
           >
             <LogOut className="size-4" /> Sign out
@@ -230,12 +496,16 @@ function LibraryList({
   items,
   onRemove,
   onSwap,
+  boardGameCount,
+  onOpenShelf,
   empty,
 }: {
   title: string;
   items: LibraryItemDTO[];
   onRemove: (id: string) => void;
   onSwap: (item: LibraryItemDTO) => void;
+  boardGameCount?: number;
+  onOpenShelf?: () => void;
   empty: string;
 }) {
   return (
@@ -245,26 +515,38 @@ function LibraryList({
         <p className="mt-2 text-sm text-ink-500">{empty}</p>
       ) : (
         <ul className="mt-3 divide-y divide-ink-100">
-          {items.map((i) => (
-            <li key={i.id} className="group flex items-center gap-3 py-2">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-ink-50 text-lg">{i.emoji || "✨"}</span>
-              <span className="flex-1 text-sm font-medium">{i.title}</span>
-              <button
-                onClick={() => onSwap(i)}
-                className="rounded-full p-1.5 text-ink-400 opacity-100 hover:bg-ink-100 hover:text-ink-700 sm:opacity-0 sm:group-hover:opacity-100"
-                title={i.kind === "own" ? "Move to Things I love" : "Move to Gear I own"}
-              >
-                <ArrowLeftRight className="size-4" />
-              </button>
-              <button
-                onClick={() => onRemove(i.id)}
-                className="rounded-full p-1.5 text-ink-400 opacity-100 hover:bg-red-50 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100"
-                aria-label={`Remove ${i.title}`}
-              >
-                <Trash2 className="size-4" />
-              </button>
-            </li>
-          ))}
+          {items.map((i) => {
+            const isBoardGames = /board\s*game/i.test(i.title) && onOpenShelf;
+            return (
+              <li key={i.id} className="group flex items-center gap-3 py-2">
+                <span className="flex size-9 items-center justify-center rounded-xl bg-ink-50 text-lg">{i.emoji || "✨"}</span>
+                <span className="flex-1 text-sm font-medium">{i.title}</span>
+                {isBoardGames && (
+                  <button
+                    type="button"
+                    onClick={onOpenShelf}
+                    className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-100"
+                  >
+                    {boardGameCount ? `${boardGameCount} games` : "Add games"}
+                  </button>
+                )}
+                <button
+                  onClick={() => onSwap(i)}
+                  className="rounded-full p-1.5 text-ink-400 opacity-100 hover:bg-ink-100 hover:text-ink-700 sm:opacity-0 sm:group-hover:opacity-100"
+                  title={i.kind === "own" ? "Move to Things I love" : "Move to Gear I own"}
+                >
+                  <ArrowLeftRight className="size-4" />
+                </button>
+                <button
+                  onClick={() => onRemove(i.id)}
+                  className="rounded-full p-1.5 text-ink-400 opacity-100 hover:bg-red-50 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100"
+                  aria-label={`Remove ${i.title}`}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Card>

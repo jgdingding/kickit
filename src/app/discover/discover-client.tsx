@@ -1,10 +1,12 @@
 "use client";
 
-import { RefreshCw, Search } from "lucide-react";
+import clsx from "clsx";
+import { LayoutGrid, Map as MapIcon, RefreshCw, Search } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { EventCard } from "@/components/event-card";
+import { EventMap } from "@/components/event-map";
 import { Button, Chip, Input, Modal, Select, useToast } from "@/components/ui";
 import { CATEGORIES, categoryEmoji, type CategoryKey } from "@/lib/categories";
 import { api, fetcher, useMe } from "@/lib/client";
@@ -35,6 +37,7 @@ export function DiscoverClient() {
   const [hood, setHood] = useState("");
   const [cat, setCat] = useState<CategoryKey | "">("");
   const [q, setQ] = useState("");
+  const [view, setView] = useState<"list" | "map">("list");
   const [adding, setAdding] = useState<EventDTO | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const toast = useToast();
@@ -69,27 +72,51 @@ export function DiscoverClient() {
             {formatDateRange(r.start, r.end)} around the Bay · {events.length} events
           </p>
         </div>
-        {process.env.NODE_ENV !== "production" && (
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={refreshing}
-            onClick={async () => {
-              setRefreshing(true);
-              try {
-                const res = await api<{ summaries: { source: string; count: number; status: string }[] }>("GET", "/api/cron/scrape");
-                toast(res.summaries.map((s) => `${s.source}: ${s.status === "ok" ? s.count : s.status}`).join(" · "));
-                mutate();
-              } catch (err) {
-                toast((err as Error).message, "error");
-              } finally {
-                setRefreshing(false);
-              }
-            }}
-          >
-            <RefreshCw className="size-4" /> Refresh listings (dev)
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-full bg-ink-200/70 p-1">
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              className={clsx(
+                "flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition",
+                view === "list" ? "bg-white text-ink-900 shadow-xs" : "text-ink-600 hover:text-ink-900",
+              )}
+            >
+              <LayoutGrid className="size-4" /> List
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("map")}
+              className={clsx(
+                "flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition",
+                view === "map" ? "bg-white text-ink-900 shadow-xs" : "text-ink-600 hover:text-ink-900",
+              )}
+            >
+              <MapIcon className="size-4" /> Map
+            </button>
+          </div>
+          {process.env.NODE_ENV !== "production" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={refreshing}
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  const res = await api<{ summaries: { source: string; count: number; status: string }[] }>("GET", "/api/cron/scrape");
+                  toast(res.summaries.map((s) => `${s.source}: ${s.status === "ok" ? s.count : s.status}`).join(" · "));
+                  mutate();
+                } catch (err) {
+                  toast((err as Error).message, "error");
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+            >
+              <RefreshCw className="size-4" /> Refresh listings (dev)
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Filters */}
@@ -142,6 +169,10 @@ export function DiscoverClient() {
           <p className="text-sm text-ink-500">
             Try widening the filters. If listings haven&apos;t been scraped yet, run <code className="rounded bg-ink-100 px-1">npm run scrape</code>.
           </p>
+        </div>
+      ) : view === "map" ? (
+        <div className="mt-5">
+          <EventMap events={events} onAdd={setAdding} />
         </div>
       ) : (
         [...byDay.entries()].map(([day, list]) => (

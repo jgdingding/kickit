@@ -35,6 +35,7 @@ export type OptionDTO = {
 export type ParticipantDTO = {
   userId: string;
   name: string;
+  avatarUrl: string | null;
   availability: string[];
   respondedAt: string | null;
   isHost: boolean;
@@ -57,13 +58,30 @@ export type HangoutCore = {
   lockedEndMin: number | null;
 };
 
+export type BoardGameDTO = {
+  id: string;
+  bggId: number | null;
+  title: string;
+  year: number | null;
+  minPlayers: number | null;
+  maxPlayers: number | null;
+  playingTime: number | null;
+  rating: number | null;
+  thumbnailUrl: string | null;
+  url: string | null;
+  source: "bgg" | "csv" | "manual";
+};
+
 export type HangoutDTO = {
   hangout: HangoutCore;
   participants: ParticipantDTO[];
   options: OptionDTO[];
   /** Every participant's saved activities (only sent to participants). */
   groupLibrary: { userId: string; name: string; items: LibraryItemDTO[] }[];
-  me: { id: string; name: string; isParticipant: boolean; isHost: boolean } | null;
+  /** Every participant's board games sub-table (only sent to participants). */
+  groupBoardGames: { userId: string; name: string; games: BoardGameDTO[] }[];
+  googleEnabled: boolean;
+  me: { id: string; name: string; avatarUrl: string | null; isParticipant: boolean; isHost: boolean } | null;
 };
 
 export type HangoutSummary = {
@@ -89,6 +107,9 @@ export type EventDTO = {
   city: string | null;
   neighborhood: string | null;
   area: string | null;
+  lat: number | null;
+  lng: number | null;
+  coordsApproximate: boolean;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -108,9 +129,20 @@ export type LibraryItemDTO = {
   notes: string | null;
 };
 
+export type MeUserDTO = {
+  id: string;
+  name: string;
+  email: string | null;
+  avatarUrl: string | null;
+  hasGoogle: boolean;
+};
+
 export type MeDTO = {
-  user: { id: string; name: string } | null;
+  user: MeUserDTO | null;
   library: LibraryItemDTO[];
+  boardGames: BoardGameDTO[];
+  googleEnabled: boolean;
+  bggApiEnabled: boolean;
 };
 
 export type UnfurlResult = {

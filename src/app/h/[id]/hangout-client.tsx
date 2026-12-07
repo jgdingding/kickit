@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
@@ -249,7 +250,7 @@ function HangoutHeader({ data, responded, reload }: { data: HangoutDTO; responde
             )}
             title={done ? "Added availability" : "Hasn't added availability yet"}
           >
-            <Avatar name={p.name} seed={p.userId} size="sm" />
+            <Avatar name={p.name} seed={p.userId} src={p.avatarUrl} size="sm" />
             {p.name}
             {p.userId === data.me?.id && <span className="text-ink-400">(you)</span>}
             {p.isHost && <Badge tone="brand" className="ml-0.5">host</Badge>}
@@ -412,7 +413,7 @@ function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }
           {h.description && <p className="mt-3 text-sm text-ink-300">{h.description}</p>}
           <div className="mt-5 flex -space-x-2">
             {data.participants.slice(0, 8).map((p) => (
-              <Avatar key={p.userId} name={p.name} seed={p.userId} ring />
+              <Avatar key={p.userId} name={p.name} seed={p.userId} src={p.avatarUrl} ring />
             ))}
           </div>
         </div>
@@ -448,9 +449,19 @@ function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }
             </div>
           ) : (
             <>
-              <h2 className="font-semibold">What&apos;s your name?</h2>
-              <p className="mb-4 text-sm text-ink-500">No account needed. Just so friends know who&apos;s who.</p>
-              <NameForm cta="Join" submit={(name) => join(name)} />
+              <h2 className="font-semibold">Join this hangout</h2>
+              <p className="mb-4 text-sm text-ink-500">Sign in with Google or just type your name—no account required.</p>
+              {data.googleEnabled && (
+                <>
+                  <GoogleButton next={`/h/${h.id}`} join={h.id} className="w-full" />
+                  <div className="my-4 flex items-center gap-3 text-xs text-ink-400">
+                    <span className="h-px flex-1 bg-ink-200" />
+                    <span>or join as guest</span>
+                    <span className="h-px flex-1 bg-ink-200" />
+                  </div>
+                </>
+              )}
+              <NameForm cta="Join" submit={(name) => join(name)} autoFocus={!data.googleEnabled} />
             </>
           )}
         </div>

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { pruneOldEvents, upsertEvents } from "@/lib/events";
+import { geocodeMissingEvents } from "@/lib/geocode";
 import { addDays, todayLA } from "@/lib/time";
 import { dothebay } from "./dothebay";
 import { edmtrain } from "./edmtrain";
@@ -60,5 +61,10 @@ export async function runScrapers(opts: { days?: number; only?: string[]; log?: 
   );
 
   await pruneOldEvents();
+  try {
+    await geocodeMissingEvents({ maxNew: 18, timeBudgetMs: 25_000, log });
+  } catch (err) {
+    log(`geocode skipped: ${(err as Error).message}`);
+  }
   return summaries;
 }

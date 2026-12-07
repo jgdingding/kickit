@@ -3,6 +3,7 @@
 import { ArrowRight } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import { GoogleButton } from "@/components/google-button";
 import { Button, Card, Chip, Field, Input, Select, Textarea, useToast } from "@/components/ui";
 import { api, useMe } from "@/lib/client";
 import { addDays, daysBetween, formatDateRange, formatMin, nextWeekend, thisWeekend, todayLA } from "@/lib/time";
@@ -17,7 +18,7 @@ export function NewHangoutClient() {
   const router = useRouter();
   const params = useSearchParams();
   const toast = useToast();
-  const { user } = useMe();
+  const { user, googleEnabled } = useMe();
 
   const today = todayLA();
   const presets = useMemo(
@@ -151,7 +152,17 @@ export function NewHangoutClient() {
         </Card>
 
         {!user && (
-          <Card className="p-5">
+          <Card className="space-y-4 p-5">
+            {googleEnabled && (
+              <>
+                <GoogleButton next="/new" className="w-full" />
+                <div className="flex items-center gap-3 text-xs text-ink-400">
+                  <span className="h-px flex-1 bg-ink-200" />
+                  <span>or host as guest</span>
+                  <span className="h-px flex-1 bg-ink-200" />
+                </div>
+              </>
+            )}
             <Field label="Your name" hint="So your friends know who's hosting. No account needed.">
               <Input value={hostName} onChange={(e) => setHostName(e.target.value)} placeholder="Your first name" maxLength={40} />
             </Field>

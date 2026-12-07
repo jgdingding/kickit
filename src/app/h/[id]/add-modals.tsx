@@ -1,16 +1,18 @@
 "use client";
 
 import clsx from "clsx";
-import { Search, Wand2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Clock, LayoutGrid, Map as MapIcon, Search, Users, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { EventCard } from "@/components/event-card";
-import { Button, Chip, Field, Input, Modal, Textarea, useToast } from "@/components/ui";
+import { EventMap } from "@/components/event-map";
+import { Badge, Button, Chip, Field, Input, Modal, Textarea, useToast } from "@/components/ui";
 import { CATEGORIES, categoryEmoji, QUICK_ACTIVITIES, type CategoryKey } from "@/lib/categories";
 import { api, fetcher, useMe } from "@/lib/client";
 import { dateRange, formatDate } from "@/lib/time";
-import { formatPrice, type EventDTO, type HangoutDTO, type LibraryItemDTO, type UnfurlResult } from "@/lib/types";
+import { formatPrice, type BoardGameDTO, type EventDTO, type HangoutDTO, type LibraryItemDTO, type UnfurlResult } from "@/lib/types";
+import { formatPlayers } from "@/app/me/board-games-section";
 
 type ModalProps = { open: boolean; onClose: () => void; data: HangoutDTO; reload: () => void };
 
@@ -23,15 +25,30 @@ async function addOption(hangoutId: string, body: Record<string, unknown>) {
 // ---------------------------------------------------------------------------
 
 export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
-  const { library, mutate } = useMe();
+  const { library, boardGames: myGames, mutate } = useMe();
   const toast = useToast();
   const existing = new Set(data.options.map((o) => o.title.toLowerCase()));
   const [busy, setBusy] = useState<string | null>(null);
   const meId = data.me!.id;
   const friends = data.groupLibrary.filter((g) => g.userId !== meId);
+  const gamesByUser = useMemo(() => {
+    const map = new Map<string, BoardGameDTO[]>();
+    for (const g of data.groupBoardGames) map.set(g.userId, g.games);
+    if (myGames.length) map.set(meId, myGames);
+    return map;
+  }, [data.groupBoardGames, myGames, meId]);
+  const groupSize = data.participants.length;
 
   const add = async (
-    item: { title: string; emoji?: string | null; kind: "own" | "love"; category?: string | null },
+    item: {
+      title: string;
+      emoji?: string | null;
+      kind: "own" | "love";
+      category?: string | null;
+      description?: string | null;
+      imageUrl?: string | null;
+      url?: string | null;
+    },
     opts: { saveToLibrary?: boolean; ownerId?: string; ownerName?: string } = {},
   ) => {
     setBusy(item.title);
@@ -44,6 +61,9 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
         type: "library",
         title: item.title,
         emoji: item.emoji ?? null,
+        description: item.description ?? null,
+        imageUrl: item.imageUrl ?? null,
+        url: item.url ?? null,
         hasGear: item.kind === "own",
         ownerId: opts.ownerId ?? null,
       });
@@ -54,6 +74,24 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
     } finally {
       setBusy(null);
     }
+  };
+
+  const addGame = (g: BoardGameDTO, ownerId?: string, ownerName?: string) => {
+    const players = formatPlayers(g.minPlayers, g.maxPlayers);
+    const meta = [players ? `${players} players` : null, g.playingTime ? `~${g.playingTime} min` : null, g.rating ? `BGG ★ ${g.rating}` : null]
+      .filter(Boolean)
+      .join(" · ");
+    return add(
+      {
+        title: g.title,
+        emoji: "🎲",
+        kind: "own",
+        description: meta || null,
+        imageUrl: g.thumbnailUrl,
+        url: g.url,
+      },
+      { ownerId, ownerName },
+    );
   };
 
   const inLib = new Set(library.map((l) => l.title.toLowerCase()));
@@ -69,6 +107,13 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
           Your list is empty. Tap some ideas below (they&apos;ll be saved to <Link href="/me" className="font-medium text-brand-600">your stuff</Link> too).
         </p>
       )}
+      <BoardGameDrawer
+        games={gamesByUser.get(meId) ?? []}
+        existing={existing}
+        busy={busy}
+        groupSize={groupSize}
+        onAdd={(g) => addGame(g)}
+      />
 
       {friends.map((f) => (
         <div key={f.userId} className="mt-6">
@@ -79,6 +124,14 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
             busy={busy}
             ownerName={f.name}
             onAdd={(l) => add(l, { ownerId: f.userId, ownerName: f.name })}
+          />
+          <BoardGameDrawer
+            games={gamesByUser.get(f.userId) ?? []}
+            ownerName={f.name}
+            existing={existing}
+            busy={busy}
+            groupSize={groupSize}
+            onAdd={(g) => addGame(g, f.userId, f.name)}
           />
         </div>
       ))}
@@ -95,6 +148,112 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
         ))}
       </div>
     </Modal>
+  );
+}
+
+function BoardGameDrawer({
+  games,
+  ownerName,
+  existing,
+  busy,
+  groupSize,
+  onAdd,
+}: {
+  games: BoardGameDTO[];
+  ownerName?: string;
+  existing: Set<string>;
+  busy: string | null;
+  groupSize: number;
+  onAdd: (g: BoardGameDTO) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [fitsOnly, setFitsOnly] = useState(false);
+
+  if (!games.length) return null;
+
+  const fits = (g: BoardGameDTO) =>
+    groupSize > 1 && g.minPlayers != null && g.maxPlayers != null && groupSize >= g.minPlayers && groupSize <= g.maxPlayers;
+
+  const term = q.trim().toLowerCase();
+  const shown = games.filter((g) => (!term || g.title.toLowerCase().includes(term)) && (!fitsOnly || fits(g)));
+
+  return (
+    <div className="mt-2 rounded-xl bg-ink-50/80 ring-1 ring-ink-200/70">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium text-ink-800 hover:text-ink-950"
+      >
+        <span className="flex items-center gap-2">
+          <span>🎲</span>
+          <span>
+            {ownerName ? `${ownerName}'s board games` : "Your board games"} ({games.length})
+          </span>
+        </span>
+        {open ? <ChevronUp className="size-4 text-ink-400" /> : <ChevronDown className="size-4 text-ink-400" />}
+      </button>
+      {open && (
+        <div className="border-t border-ink-200/60 p-2.5">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            {games.length > 5 && (
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search games…" className="h-8 flex-1 text-xs" />
+            )}
+            {groupSize > 1 && (
+              <Chip active={fitsOnly} onClick={() => setFitsOnly((f) => !f)} className="h-7 px-2.5 text-xs">
+                Fits {groupSize}p
+              </Chip>
+            )}
+          </div>
+          {shown.length === 0 ? (
+            <p className="py-2 text-center text-xs text-ink-500">No games match.</p>
+          ) : (
+            <div className="grid max-h-60 gap-1.5 overflow-y-auto sm:grid-cols-2">
+              {shown.map((g) => {
+                const added = existing.has(g.title.toLowerCase());
+                const players = formatPlayers(g.minPlayers, g.maxPlayers);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    disabled={added || busy === g.title}
+                    onClick={() => onAdd(g)}
+                    className={clsx(
+                      "flex items-center gap-2.5 rounded-lg p-2 text-left ring-1 transition",
+                      added ? "bg-emerald-50 ring-emerald-200" : "bg-white ring-ink-200 hover:bg-brand-50/50 hover:ring-brand-300",
+                    )}
+                  >
+                    {g.thumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={g.thumbnailUrl} alt="" loading="lazy" className="size-9 shrink-0 rounded-md object-cover bg-ink-100" />
+                    ) : (
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-ink-50 text-base">🎲</span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-ink-900">{g.title}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-500">
+                        {players && (
+                          <span className="inline-flex items-center gap-0.5">
+                            <Users className="size-2.5" /> {players}
+                          </span>
+                        )}
+                        {g.playingTime && (
+                          <span className="inline-flex items-center gap-0.5">
+                            <Clock className="size-2.5" /> {g.playingTime}m
+                          </span>
+                        )}
+                        {fits(g) && <Badge tone="green" className="px-1.5 py-0 text-[10px]">Fits {groupSize}p</Badge>}
+                      </span>
+                    </span>
+                    {added && <span className="text-[11px] font-semibold text-emerald-700">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -155,7 +314,8 @@ export function AddEventsModal({ open, onClose, data, reload }: ModalProps) {
   const [day, setDay] = useState<string | null>(null);
   const [cat, setCat] = useState<CategoryKey | null>(null);
   const [freeOnly, setFreeOnly] = useState(false);
-  const added = new Set(data.options.map((o) => o.eventId).filter(Boolean));
+  const [view, setView] = useState<"list" | "map">("list");
+  const added = useMemo(() => new Set(data.options.map((o) => o.eventId).filter((x): x is string => Boolean(x))), [data.options]);
   const days = dateRange(h.startDate, h.endDate);
 
   const filtered = useMemo(() => {
@@ -201,9 +361,33 @@ export function AddEventsModal({ open, onClose, data, reload }: ModalProps) {
   return (
     <Modal open={open} onClose={onClose} title="Events during this hangout" wide>
       <div className="sticky -top-4 z-10 -mx-5 -mt-4 space-y-2 bg-white px-5 pb-3 pt-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search concerts, fairs, venues…" className="pl-9" />
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search concerts, fairs, venues…" className="pl-9" />
+          </div>
+          <div className="flex shrink-0 rounded-full bg-ink-100 p-1">
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              className={clsx(
+                "flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium transition",
+                view === "list" ? "bg-white text-ink-900 shadow-xs" : "text-ink-500",
+              )}
+            >
+              <LayoutGrid className="size-3.5" /> List
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("map")}
+              className={clsx(
+                "flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium transition",
+                view === "map" ? "bg-white text-ink-900 shadow-xs" : "text-ink-500",
+              )}
+            >
+              <MapIcon className="size-3.5" /> Map
+            </button>
+          </div>
         </div>
         <div className="no-scrollbar fade-x -mx-5 flex gap-2 overflow-x-auto px-5">
           <Chip active={!day} onClick={() => setDay(null)} className="h-8 text-xs">All days</Chip>
@@ -239,6 +423,8 @@ export function AddEventsModal({ open, onClose, data, reload }: ModalProps) {
             ? "No events loaded for these dates yet. Event listings refresh daily."
             : "Nothing matches those filters."}
         </p>
+      ) : view === "map" ? (
+        <EventMap events={filtered.slice(0, 200)} onAdd={add} addedIds={added} className="h-[420px]" />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {filtered.slice(0, 120).map((e) => (

@@ -78,6 +78,9 @@ gh repo create kickit --private --source=. --push   # or create the repo on gith
    | `DATABASE_URL` | Supabase transaction pooler URI |
    | `DIRECT_URL` | Supabase session pooler URI |
    | `CRON_SECRET` | any long random string (`openssl rand -hex 32`) |
+   | `GOOGLE_CLIENT_ID` | *(optional)* Google Cloud OAuth 2.0 Web Client ID |
+   | `GOOGLE_CLIENT_SECRET` | *(optional)* Google Cloud OAuth 2.0 Client Secret |
+   | `BGG_API_TOKEN` | *(optional)* [boardgamegeek.com/applications](https://boardgamegeek.com/applications) (BGG CSV upload works without it) |
    | `TICKETMASTER_API_KEY` | *(optional)* [developer.ticketmaster.com](https://developer.ticketmaster.com) |
    | `EDMTRAIN_API_KEY` | *(optional)* [edmtrain.com/api-documentation](https://edmtrain.com/api-documentation) |
 

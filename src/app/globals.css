@@ -97,3 +97,36 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 select::picker-icon {
   display: none;
 }
+
+/* Event map pins */
+.kk-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  font-size: 15px;
+  line-height: 1;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgb(28 26 23 / 0.22);
+  border: 2px solid #ffffff;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+  cursor: pointer;
+}
+.kk-pin:hover {
+  transform: scale(1.14);
+}
+.kk-pin-approx {
+  background: rgb(255 255 255 / 0.88);
+  border: 2px dashed #a19b8f;
+}
+.kk-pin-active {
+  width: 36px;
+  height: 36px;
+  font-size: 18px;
+  background: #f45a38;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 14px rgb(244 90 56 / 0.5);
+  transform: scale(1.08);
+}

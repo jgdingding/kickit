@@ -2,7 +2,7 @@ import { and, asc, eq, gte, ilike, lt, lte, or, sql, type SQL } from "drizzle-or
 import { createHash } from "node:crypto";
 import { getDb, schema } from "@/db";
 import { categorize } from "@/lib/categories";
-import { deriveLocation } from "@/lib/geo";
+import { approximateCoords, deriveLocation } from "@/lib/geo";
 import type { ScrapedEvent } from "@/lib/scrapers/types";
 import { addDays, todayLA } from "@/lib/time";
 import type { EventDTO } from "@/lib/types";
@@ -50,6 +50,8 @@ export async function queryEvents(f: EventFilters): Promise<EventDTO[]> {
       city: events.city,
       neighborhood: events.neighborhood,
       area: events.area,
+      lat: events.lat,
+      lng: events.lng,
       date: events.date,
       startTime: events.startTime,
       endTime: events.endTime,
@@ -64,14 +66,26 @@ export async function queryEvents(f: EventFilters): Promise<EventDTO[]> {
     .orderBy(asc(events.date), sql`${events.startTime} asc nulls last`, asc(events.title))
     .limit(Math.min(f.limit ?? 300, 1000));
 
-  return dedupeByTitle(rows);
+  const enriched: EventDTO[] = rows.map((r) => {
+    if (r.lat != null && r.lng != null) {
+      return { ...r, lat: r.lat, lng: r.lng, coordsApproximate: false };
+    }
+    const approx = approximateCoords(r.neighborhood, r.area, r.id);
+    return { ...r, lat: approx?.lat ?? null, lng: approx?.lng ?? null, coordsApproximate: approx != null };
+  });
+
+  return dedupeByTitle(enriched);
 }
 
 /** The same event often appears on several sites. Keep the richest copy. */
 function dedupeByTitle(rows: EventDTO[]): EventDTO[] {
   const norm = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, " ").trim().slice(0, 40);
   const score = (e: EventDTO) =>
-    (e.priceMin != null || e.isFree != null ? 2 : 0) + (e.startTime ? 1 : 0) + (e.imageUrl ? 1 : 0) + (e.address ? 1 : 0);
+    (e.priceMin != null || e.isFree != null ? 2 : 0) +
+    (e.startTime ? 1 : 0) +
+    (e.imageUrl ? 1 : 0) +
+    (e.address ? 1 : 0) +
+    (e.lat != null && !e.coordsApproximate ? 1 : 0);
   const best = new Map<string, EventDTO>();
   for (const e of rows) {
     const key = `${e.date}|${norm(e.title)}`;
@@ -159,10 +173,10 @@ export async function upsertEvents(list: ScrapedEvent[]): Promise<number> {
           venue: excluded("venue"),
           address: excluded("address"),
           city: excluded("city"),
-          neighborhood: excluded("neighborhood"),
-          area: excluded("area"),
-          lat: excluded("lat"),
-          lng: excluded("lng"),
+          neighborhood: sql`coalesce(excluded.neighborhood, ${events.neighborhood})`,
+          area: sql`coalesce(excluded.area, ${events.area})`,
+          lat: sql`coalesce(excluded.lat, ${events.lat})`,
+          lng: sql`coalesce(excluded.lng, ${events.lng})`,
           date: excluded("date"),
           startTime: excluded("start_time"),
           endTime: excluded("end_time"),

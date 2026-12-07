@@ -189,7 +189,22 @@ export function avatarColor(seed: string) {
   return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
 }
 
-export function Avatar({ name, seed, size = "md", className, ring }: { name: string; seed?: string; size?: "xs" | "sm" | "md" | "lg"; className?: string; ring?: boolean }) {
+export function Avatar({
+  name,
+  seed,
+  src,
+  size = "md",
+  className,
+  ring,
+}: {
+  name: string;
+  seed?: string;
+  src?: string | null;
+  size?: "xs" | "sm" | "md" | "lg";
+  className?: string;
+  ring?: boolean;
+}) {
+  const [imgErr, setImgErr] = useState(false);
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -200,7 +215,7 @@ export function Avatar({ name, seed, size = "md", className, ring }: { name: str
     <span
       title={name}
       className={clsx(
-        "inline-flex shrink-0 items-center justify-center rounded-full font-semibold",
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold",
         avatarColor(seed ?? name),
         size === "xs" && "size-5 text-[9px]",
         size === "sm" && "size-7 text-[11px]",
@@ -211,6 +226,16 @@ export function Avatar({ name, seed, size = "md", className, ring }: { name: str
       )}
     >
       {initials || "?"}
+      {src && !imgErr && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgErr(true)}
+          className="absolute inset-0 size-full object-cover"
+        />
+      )}
     </span>
   );
 }

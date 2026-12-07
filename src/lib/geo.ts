@@ -229,3 +229,42 @@ export function deriveLocation(input: {
   if (/\bnorth bay\b|\bmarin\b/i.test(text)) return { neighborhood: null, area: "North Bay", city: null };
   return { neighborhood: null, area: null, city: input.city ?? null };
 }
+
+const AREA_CENTERS: Record<Area, { lat: number; lng: number }> = {
+  "San Francisco": { lat: 37.7749, lng: -122.4194 },
+  "East Bay": { lat: 37.8044, lng: -122.2712 },
+  Peninsula: { lat: 37.563, lng: -122.3255 },
+  "South Bay": { lat: 37.3382, lng: -121.8863 },
+  "North Bay": { lat: 37.9735, lng: -122.5311 },
+};
+
+const PLACE_COORDS = new Map<string, { lat: number; lng: number }>();
+for (const p of [...SF_NEIGHBORHOODS, ...CITIES]) {
+  if (!PLACE_COORDS.has(p.name.toLowerCase())) PLACE_COORDS.set(p.name.toLowerCase(), { lat: p.lat, lng: p.lng });
+}
+
+/** Deterministic small offset so events sharing a neighborhood centroid don't stack identically on the map. */
+function jitter(seed: string, scale = 0.004): { dLat: number; dLng: number } {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const a = ((h >>> 0) % 1000) / 1000;
+  const b = (((h >>> 10) ^ h) >>> 0) % 1000 / 1000;
+  const angle = a * Math.PI * 2;
+  const radius = Math.sqrt(b) * scale;
+  return { dLat: Math.sin(angle) * radius, dLng: Math.cos(angle) * radius * 1.2 };
+}
+
+export function approximateCoords(
+  neighborhood: string | null | undefined,
+  area: string | null | undefined,
+  seed: string,
+): { lat: number; lng: number } | null {
+  const exactPlace = neighborhood ? PLACE_COORDS.get(neighborhood.toLowerCase()) : undefined;
+  const base = exactPlace ?? (area && area in AREA_CENTERS ? AREA_CENTERS[area as Area] : undefined);
+  if (!base) return null;
+  const { dLat, dLng } = jitter(seed, exactPlace ? 0.0035 : 0.012);
+  return { lat: Math.round((base.lat + dLat) * 1e5) / 1e5, lng: Math.round((base.lng + dLng) * 1e5) / 1e5 };
+}

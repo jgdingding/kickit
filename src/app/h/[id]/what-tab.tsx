@@ -86,24 +86,32 @@ export function WhatTab({
 }
 
 function GroupGear({ data, onOpen }: { data: HangoutDTO; onOpen: () => void }) {
+  const gamesByUser = new Map(data.groupBoardGames.map((g) => [g.userId, g.games.length]));
   const gear = data.groupLibrary.flatMap((g) =>
-    g.items.filter((i) => i.kind === "own").map((i) => ({ ...i, owner: g.name })),
+    g.items.filter((i) => i.kind === "own").map((i) => ({ ...i, owner: g.name, ownerId: g.userId })),
   );
-  if (!gear.length) return null;
+  const totalGames = data.groupBoardGames.reduce((sum, g) => sum + g.games.length, 0);
+  if (!gear.length && !totalGames) return null;
   return (
     <Card className="p-5">
       <h3 className="font-semibold">🎒 Gear in the group</h3>
       <ul className="mt-2 space-y-1.5 text-sm">
-        {gear.slice(0, 10).map((g) => (
-          <li key={g.id} className="flex items-center gap-2">
-            <span>{g.emoji || "✨"}</span>
-            <span className="flex-1 text-ink-800">{g.title}</span>
-            <span className="text-xs text-ink-500">{g.owner}</span>
-          </li>
-        ))}
+        {gear.slice(0, 10).map((g) => {
+          const gameCount = /board\s*game/i.test(g.title) ? gamesByUser.get(g.ownerId) : undefined;
+          return (
+            <li key={g.id} className="flex items-center gap-2">
+              <span>{g.emoji || "✨"}</span>
+              <span className="flex-1 text-ink-800">
+                {g.title}
+                {gameCount ? <span className="ml-1 text-xs text-brand-600">({gameCount})</span> : null}
+              </span>
+              <span className="text-xs text-ink-500">{g.owner}</span>
+            </li>
+          );
+        })}
       </ul>
       <button onClick={onOpen} className="mt-3 text-sm font-medium text-brand-600 hover:text-brand-700">
-        Add something →
+        {totalGames ? `Browse gear & ${totalGames} games →` : "Add something →"}
       </button>
     </Card>
   );

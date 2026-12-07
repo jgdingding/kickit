@@ -28,5 +28,15 @@ export const fetcher = <T,>(url: string) => api<T>("GET", url);
 
 export function useMe() {
   const { data, error, isLoading, mutate } = useSWR<MeDTO>("/api/me", fetcher, { revalidateOnFocus: false });
-  return { me: data, user: data?.user ?? null, library: data?.library ?? [], error, isLoading, mutate };
+  return {
+    me: data,
+    user: data?.user ?? null,
+    library: data?.library ?? [],
+    boardGames: data?.boardGames ?? [],
+    googleEnabled: data?.googleEnabled ?? false,
+    bggApiEnabled: data?.bggApiEnabled ?? false,
+    error,
+    isLoading,
+    mutate,
+  };
 }

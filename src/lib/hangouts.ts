@@ -1,12 +1,12 @@
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db";
 import { HttpError } from "@/lib/api";
-import type { CurrentUser } from "@/lib/auth";
-import type { HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO } from "@/lib/types";
+import { isGoogleEnabled, type CurrentUser } from "@/lib/auth";
+import type { BoardGameDTO, HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO } from "@/lib/types";
 
-const { hangouts, participants, options, votes, users, userActivities } = schema;
+const { hangouts, participants, options, votes, users, userActivities, boardGames } = schema;
 const owners = alias(users, "owners");
 
 export async function getHangoutOr404(id: string) {
@@ -46,6 +46,7 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
     .select({
       userId: participants.userId,
       name: users.name,
+      avatarUrl: users.avatarUrl,
       availability: participants.availability,
       respondedAt: participants.respondedAt,
       joinedAt: participants.joinedAt,
@@ -99,19 +100,37 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
 
   const isPart = !!user && people.some((p) => p.userId === user.id);
 
-  // Pool everyone's saved activities so friends can add each other's gear/favorites.
+  // Pool everyone's saved activities & board games so friends can pick from the group's stuff.
   const groupLibrary: HangoutDTO["groupLibrary"] = [];
+  const groupBoardGames: HangoutDTO["groupBoardGames"] = [];
   if (isPart && people.length) {
-    const libs = await db
-      .select()
-      .from(userActivities)
-      .where(inArray(userActivities.userId, people.map((p) => p.userId)))
-      .orderBy(userActivities.createdAt);
+    const ids = people.map((p) => p.userId);
+    const [libs, games] = await Promise.all([
+      db.select().from(userActivities).where(inArray(userActivities.userId, ids)).orderBy(userActivities.createdAt),
+      db.select().from(boardGames).where(inArray(boardGames.userId, ids)).orderBy(asc(boardGames.title)),
+    ]);
     for (const p of people) {
       const items: LibraryItemDTO[] = libs
         .filter((l) => l.userId === p.userId)
         .map((l) => ({ id: l.id, title: l.title, emoji: l.emoji, category: l.category, kind: l.kind, notes: l.notes }));
       if (items.length) groupLibrary.push({ userId: p.userId, name: p.name, items });
+
+      const userGames: BoardGameDTO[] = games
+        .filter((g) => g.userId === p.userId)
+        .map((g) => ({
+          id: g.id,
+          bggId: g.bggId,
+          title: g.title,
+          year: g.year,
+          minPlayers: g.minPlayers,
+          maxPlayers: g.maxPlayers,
+          playingTime: g.playingTime,
+          rating: g.rating,
+          thumbnailUrl: g.thumbnailUrl,
+          url: g.url,
+          source: g.source,
+        }));
+      if (userGames.length) groupBoardGames.push({ userId: p.userId, name: p.name, games: userGames });
     }
   }
 
@@ -135,13 +154,18 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
     participants: people.map((p) => ({
       userId: p.userId,
       name: p.name,
+      avatarUrl: p.avatarUrl ?? null,
       availability: p.availability ?? [],
       respondedAt: p.respondedAt ? p.respondedAt.toISOString() : null,
       isHost: p.userId === h.hostId,
     })),
     options: optionDTOs,
     groupLibrary,
-    me: user ? { id: user.id, name: user.name, isParticipant: isPart, isHost: user.id === h.hostId } : null,
+    groupBoardGames,
+    googleEnabled: isGoogleEnabled(),
+    me: user
+      ? { id: user.id, name: user.name, avatarUrl: user.avatarUrl, isParticipant: isPart, isHost: user.id === h.hostId }
+      : null,
   };
 }
 
