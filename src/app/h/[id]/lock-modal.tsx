@@ -5,14 +5,21 @@ import { Lock } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Avatar, Button, Chip, Field, Modal, Select, useToast } from "@/components/ui";
 import { api } from "@/lib/client";
+import { MODULE_META, type HangoutModule } from "@/lib/modules";
 import type { RecOutput } from "@/lib/recommend";
 import { dateRange, formatDate, formatMin, SLOT_MIN, slotKey, timeToMin } from "@/lib/time";
 import type { HangoutDTO } from "@/lib/types";
 
-export type LockDraft = { optionId: string | null; date: string; startMin: number; endMin: number };
+export type LockDraft = {
+  optionId: string | null;
+  optionIds?: string[];
+  date: string;
+  startMin: number;
+  endMin: number;
+};
 
 const START_OPTIONS = Array.from({ length: 48 }, (_, i) => i * SLOT_MIN);
-const DURATIONS = [60, 90, 120, 180, 240];
+const DURATIONS = [60, 90, 120, 180, 240, 300];
 
 function endLabel(min: number) {
   return min >= 1440 ? `${formatMin(min)} (next day)` : formatMin(min);
@@ -20,7 +27,7 @@ function endLabel(min: number) {
 
 /**
  * Host-only: confirm or adjust the plan before locking it in.
- * Shows, live, who's free for the chosen time.
+ * Supports locking either a single option or one option per active module in combined hangouts.
  */
 export function LockModal({
   open,
@@ -39,16 +46,37 @@ export function LockModal({
 }) {
   const h = data.hangout;
   const toast = useToast();
+  const isCombined = h.modules.length > 1;
+  const lockable = data.options.filter((o) => !rec.optionScores.get(o.id)?.vetoed);
+
+  // Initialize per-module selections for combined hangouts
+  const initialSelectedMap = useMemo(() => {
+    const map: Partial<Record<HangoutModule, string>> = {};
+    const ids = initial.optionIds?.length ? initial.optionIds : initial.optionId ? [initial.optionId] : [];
+    for (const id of ids) {
+      const opt = data.options.find((o) => o.id === id);
+      if (opt) map[opt.module] = opt.id;
+    }
+    return map;
+  }, [initial.optionId, initial.optionIds, data.options]);
+
   const [draft, setDraft] = useState<LockDraft>(initial);
+  const [byModule, setByModule] = useState<Partial<Record<HangoutModule, string>>>(initialSelectedMap);
   const [busy, setBusy] = useState(false);
   const days = dateRange(h.startDate, h.endDate);
   const set = (patch: Partial<LockDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const duration = draft.endMin - draft.startMin;
 
-  const lockable = data.options.filter((o) => !rec.optionScores.get(o.id)?.vetoed);
-  const option = data.options.find((o) => o.id === draft.optionId);
+  const chosenOptionIds = isCombined
+    ? h.modules.map((m) => byModule[m]).filter((id): id is string => Boolean(id))
+    : draft.optionId
+      ? [draft.optionId]
+      : [];
 
-  // Who is free for every in-grid slot of the chosen time?
+  const chosenOptions = chosenOptionIds
+    .map((id) => data.options.find((o) => o.id === id))
+    .filter((o): o is NonNullable<typeof o> => Boolean(o));
+
   const { free, busyPeople, outside } = useMemo(() => {
     const names = new Map(data.participants.map((p) => [p.userId, p.name]));
     const slots: Set<string>[] = [];
@@ -67,7 +95,15 @@ export function LockModal({
   const save = async () => {
     setBusy(true);
     try {
-      await api("PATCH", `/api/hangouts/${h.id}`, { lock: draft });
+      await api("PATCH", `/api/hangouts/${h.id}`, {
+        lock: {
+          optionId: chosenOptionIds[0] ?? null,
+          optionIds: chosenOptionIds,
+          date: draft.date,
+          startMin: draft.startMin,
+          endMin: draft.endMin,
+        },
+      });
       toast("Locked in! 🎉 Everyone will see the plan.");
       onLocked();
       onClose();
@@ -95,22 +131,53 @@ export function LockModal({
       }
     >
       <div className="space-y-5">
-        <Field label="Activity">
-          <Select value={draft.optionId ?? ""} onChange={(e) => set({ optionId: e.target.value || null })}>
-            <option value="">Just the time (activity TBD)</option>
-            {lockable.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.emoji ? `${o.emoji} ` : ""}
-                {o.title}
-              </option>
-            ))}
-          </Select>
-          {option?.date && option.startTime && (
-            <span className="mt-1 block text-xs text-amber-700">
-              Heads up: this event starts {formatDate(option.date)} at {formatMin(timeToMin(option.startTime))}.
-            </span>
-          )}
-        </Field>
+        {isCombined ? (
+          <div className="space-y-3">
+            {h.modules.map((m) => {
+              const meta = MODULE_META[m];
+              const modOptions = lockable.filter((o) => o.module === m);
+              return (
+                <Field key={m} label={`${meta.emoji} ${meta.sectionTitle}`}>
+                  <Select
+                    value={byModule[m] ?? ""}
+                    onChange={(e) => setByModule((prev) => ({ ...prev, [m]: e.target.value || undefined }))}
+                  >
+                    <option value="">None / TBD</option>
+                    {modOptions.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.emoji ? `${o.emoji} ` : ""}
+                        {o.title}
+                        {o.startTime ? ` (${formatMin(timeToMin(o.startTime))})` : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              );
+            })}
+          </div>
+        ) : (
+          <Field label={MODULE_META[h.modules[0]].sectionTitle}>
+            <Select value={draft.optionId ?? ""} onChange={(e) => set({ optionId: e.target.value || null })}>
+              <option value="">Just the time (TBD)</option>
+              {lockable.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.emoji ? `${o.emoji} ` : ""}
+                  {o.title}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+
+        {chosenOptions.map(
+          (opt) =>
+            opt.date &&
+            opt.startTime && (
+              <p key={opt.id} className="-mt-3 text-xs text-amber-700">
+                Heads up: <b>{opt.title}</b> starts {formatDate(opt.date)} at {formatMin(timeToMin(opt.startTime))}.
+              </p>
+            ),
+        )}
 
         <div>
           <span className="mb-1.5 block text-sm font-medium text-ink-700">Day</span>

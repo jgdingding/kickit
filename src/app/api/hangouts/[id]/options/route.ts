@@ -4,6 +4,7 @@ import { getDb, schema } from "@/db";
 import { handle, HttpError, json, parseBody } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, requireParticipant } from "@/lib/hangouts";
+import { defaultModuleForOptionType } from "@/lib/modules";
 import { OptionBody } from "@/lib/validators";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -36,6 +37,7 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
     id: optionId,
     hangoutId: id,
     type: body.type,
+    module: body.module ?? defaultModuleForOptionType(body.type),
     title: body.title,
     emoji: body.emoji || null,
     description: body.description || null,
@@ -50,6 +52,7 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
     hasGear: body.hasGear,
     ownerId,
     eventId: body.eventId || null,
+    metadata: body.metadata ?? null,
     addedBy: user!.id,
   });
   // Whoever adds something presumably likes it.

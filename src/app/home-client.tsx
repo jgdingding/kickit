@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { EventCard } from "@/components/event-card";
 import { Badge, Card } from "@/components/ui";
 import { fetcher, useMe } from "@/lib/client";
+import { MODULE_META } from "@/lib/modules";
 import { formatDateRange, thisWeekend, todayLA } from "@/lib/time";
 import type { EventDTO, HangoutSummary } from "@/lib/types";
 
@@ -67,10 +68,21 @@ export function HomeClient() {
                     {h.status === "locked" ? <Badge tone="green">Planned ✓</Badge> : h.isHost ? <Badge tone="brand">Host</Badge> : null}
                   </div>
                   <p className="mt-1 text-sm text-ink-500">{formatDateRange(h.startDate, h.endDate)}</p>
-                  <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-500">
-                    <Users className="size-3.5" />
-                    {h.respondedCount}/{h.participantCount} responded
-                  </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
+                    <span className="flex items-center gap-1.5">
+                      <Users className="size-3.5" />
+                      {h.respondedCount}/{h.participantCount} responded
+                    </span>
+                    {(h.modules.length > 1 || h.modules[0] !== "activities") && (
+                      <span className="flex items-center gap-1">
+                        {h.modules.map((m) => (
+                          <Badge key={m} tone="neutral">
+                            {MODULE_META[m].emoji} {MODULE_META[m].shortLabel}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  </div>
                 </Card>
               </Link>
             ))}

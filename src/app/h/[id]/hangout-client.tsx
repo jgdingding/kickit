@@ -24,9 +24,10 @@ import useSWR, { useSWRConfig } from "swr";
 import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
+import { Avatar, Badge, Button, Card, Chip, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
 import { googleCalendarUrl } from "@/lib/calendar";
 import { api, fetcher } from "@/lib/client";
+import { ALL_MODULES, defaultModuleForOptionType, MEAL_META, MEAL_TYPES, MODULE_META, type HangoutModule, type MealType } from "@/lib/modules";
 import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
@@ -66,6 +67,7 @@ export function HangoutClient() {
       const optimistic: OptionDTO = {
         id: tempId,
         type: input.type,
+        module: input.module ?? defaultModuleForOptionType(input.type),
         title: input.title,
         emoji: input.emoji ?? null,
         description: input.description ?? null,
@@ -81,6 +83,7 @@ export function HangoutClient() {
         ownerId,
         ownerName,
         eventId: input.eventId ?? null,
+        metadata: input.metadata ?? null,
         addedBy: me.id,
         addedByName: me.name,
         votes: [{ userId: me.id, value: 2 }],
@@ -177,6 +180,58 @@ export function HangoutClient() {
       };
       void run();
     },
+
+    updateTheaters: (theaters: string[]) => {
+      const prev = data?.hangout.preferredTheaters ?? [];
+      mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, preferredTheaters: theaters } } : cur), {
+        revalidate: false,
+      });
+      setInFlight((n) => n + 1);
+      void api("PATCH", `/api/hangouts/${id}`, { preferredTheaters: theaters })
+        .then(() => toast("Preferred theaters updated"))
+        .catch((err: Error) => {
+          mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, preferredTheaters: prev } } : cur), {
+            revalidate: false,
+          });
+          toast(err.message || "Couldn't save theaters", "error");
+        })
+        .finally(() => setInFlight((n) => Math.max(0, n - 1)));
+    },
+
+    updateMealType: (mealType: MealType | null) => {
+      const prev = data?.hangout.mealType ?? null;
+      if (mealType === prev) return;
+      mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, mealType } } : cur), { revalidate: false });
+      setInFlight((n) => n + 1);
+      void api("PATCH", `/api/hangouts/${id}`, { mealType })
+        .then(() => toast(mealType ? `Meal time set to ${MEAL_META[mealType].label}` : "Meal time set to Any"))
+        .catch((err: Error) => {
+          mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, mealType: prev } } : cur), {
+            revalidate: false,
+          });
+          toast(err.message || "Couldn't update meal time", "error");
+        })
+        .finally(() => setInFlight((n) => Math.max(0, n - 1)));
+    },
+
+    toggleModule: (mod: HangoutModule) => {
+      const prev = data?.hangout.modules ?? ["activities"];
+      const next = prev.includes(mod)
+        ? prev.length > 1
+          ? prev.filter((m) => m !== mod)
+          : prev
+        : ALL_MODULES.filter((m) => m === mod || prev.includes(m));
+      if (next.join(",") === prev.join(",")) return;
+      mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, modules: next } } : cur), { revalidate: false });
+      setInFlight((n) => n + 1);
+      void api("PATCH", `/api/hangouts/${id}`, { modules: next })
+        .then(() => toast(next.includes(mod) ? `Added ${MODULE_META[mod].label} section` : `Removed ${MODULE_META[mod].label} section`))
+        .catch((err: Error) => {
+          mutate((cur) => (cur ? { ...cur, hangout: { ...cur.hangout, modules: prev } } : cur), { revalidate: false });
+          toast(err.message || "Couldn't update sections", "error");
+        })
+        .finally(() => setInFlight((n) => Math.max(0, n - 1)));
+    },
   };
 
   const setTab = useCallback((t: Tab) => {
@@ -216,6 +271,7 @@ export function HangoutClient() {
               participants: cur.participants.filter((p) => p.userId !== userId),
               groupLibrary: cur.groupLibrary.filter((g) => g.userId !== userId),
               groupBoardGames: cur.groupBoardGames.filter((g) => g.userId !== userId),
+              groupRestaurants: cur.groupRestaurants.filter((g) => g.userId !== userId),
               options: cur.options.map((o) => ({ ...o, votes: o.votes.filter((v) => v.userId !== userId) })),
             }
           : cur,
@@ -245,7 +301,14 @@ export function HangoutClient() {
 
   const h = data.hangout;
   const responded = rec?.responded.length ?? 0;
-  const lockedOption = data.options.find((o) => o.id === h.lockedOptionId);
+  const lockedIds = h.lockedOptionIds.length ? h.lockedOptionIds : h.lockedOptionId ? [h.lockedOptionId] : [];
+  const lockedOptions = lockedIds
+    .map((oid) => data.options.find((o) => o.id === oid))
+    .filter((o): o is OptionDTO => Boolean(o));
+  const lockedTitle = lockedOptions.length ? lockedOptions.map((o) => o.title).join(" + ") : h.title;
+  const lockedEmoji = lockedOptions.length > 1 ? "🎉" : lockedOptions[0]?.emoji ?? "🎉";
+  const lockedLocation = lockedOptions.map((o) => o.location).filter(Boolean).join(" · ") || null;
+  const lockedUrl = lockedOptions[0]?.url ?? null;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6">
@@ -257,10 +320,10 @@ export function HangoutClient() {
         <LockedBanner
           data={data}
           rec={rec}
-          title={lockedOption ? lockedOption.title : h.title}
-          emoji={lockedOption?.emoji ?? "🎉"}
-          location={lockedOption?.location ?? null}
-          url={lockedOption?.url ?? null}
+          title={lockedTitle}
+          emoji={lockedEmoji}
+          location={lockedLocation}
+          url={lockedUrl}
           reload={() => mutate()}
         />
       )}
@@ -363,9 +426,19 @@ function HangoutHeader({
     <div>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-brand-600">
-            {formatDateRange(h.startDate, h.endDate)} · {formatMinRange(h.dayStartMin, h.dayEndMin)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-brand-600">
+              {formatDateRange(h.startDate, h.endDate)} · {formatMinRange(h.dayStartMin, h.dayEndMin)}
+            </p>
+            {(h.modules.length > 1 || h.modules[0] !== "activities") &&
+              h.modules.map((m) => (
+                <Badge key={m} tone="brand">
+                  {m === "dining" && h.mealType
+                    ? `${MEAL_META[h.mealType].emoji} ${MEAL_META[h.mealType].label}`
+                    : `${MODULE_META[m].emoji} ${MODULE_META[m].shortLabel}`}
+                </Badge>
+              ))}
+          </div>
           <h1 className="mt-1 text-balance text-3xl font-semibold tracking-tight text-ink-900 sm:text-4xl">{h.title}</h1>
           {h.description && <p className="mt-2 max-w-2xl whitespace-pre-line text-ink-600">{h.description}</p>}
         </div>
@@ -555,7 +628,13 @@ function LockedBanner({
           onClose={() => setEditing(false)}
           data={data}
           rec={rec}
-          initial={{ optionId: h.lockedOptionId, date: h.lockedDate!, startMin: h.lockedStartMin!, endMin: h.lockedEndMin! }}
+          initial={{
+            optionId: h.lockedOptionId,
+            optionIds: h.lockedOptionIds,
+            date: h.lockedDate!,
+            startMin: h.lockedStartMin!,
+            endMin: h.lockedEndMin!,
+          }}
           onLocked={reload}
         />
       )}
@@ -665,6 +744,8 @@ function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () =>
     dayStartMin: h.dayStartMin,
     dayEndMin: h.dayEndMin,
     minDurationMin: h.minDurationMin,
+    modules: h.modules,
+    mealType: h.mealType,
   });
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -727,6 +808,50 @@ function EditModal({ data, onClose, reload }: { data: HangoutDTO; onClose: () =>
             {[60, 90, 120, 180, 240, 360].map((d) => <option key={d} value={d}>{d / 60} hours</option>)}
           </Select>
         </Field>
+        <Field label="Sections" hint="Combine activities, movies, and dining out in one hangout.">
+          <div className="flex flex-wrap gap-2">
+            {ALL_MODULES.map((m) => {
+              const meta = MODULE_META[m];
+              const on = form.modules.includes(m);
+              return (
+                <Chip
+                  key={m}
+                  active={on}
+                  onClick={() => {
+                    const next = on
+                      ? form.modules.length > 1
+                        ? form.modules.filter((x) => x !== m)
+                        : form.modules
+                      : ALL_MODULES.filter((x) => x === m || form.modules.includes(x));
+                    set("modules", next);
+                  }}
+                  className="h-8 text-xs"
+                >
+                  {meta.emoji} {meta.label}
+                </Chip>
+              );
+            })}
+          </div>
+        </Field>
+        {form.modules.includes("dining") && (
+          <Field label="Meal time" hint="We'll prioritize standard times for this meal when scheduling.">
+            <div className="flex flex-wrap gap-1.5">
+              <Chip active={form.mealType === null} onClick={() => set("mealType", null)} className="h-8 text-xs">
+                Any
+              </Chip>
+              {MEAL_TYPES.map((m) => (
+                <Chip
+                  key={m.key}
+                  active={form.mealType === m.key}
+                  onClick={() => set("mealType", m.key)}
+                  className="h-8 text-xs"
+                >
+                  {m.emoji} {m.label}
+                </Chip>
+              ))}
+            </div>
+          </Field>
+        )}
         <p className="flex items-center gap-1.5 text-xs text-ink-500"><Lock className="size-3" /> Only you (the host) can edit this.</p>
       </div>
     </Modal>

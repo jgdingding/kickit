@@ -12,6 +12,31 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import type { HangoutModule, MealType } from "@/lib/modules";
+
+export type OptionMetadata = {
+  // Movie metadata
+  tmdbId?: number | null;
+  runtimeMin?: number | null;
+  theater?: string | null;
+  format?: string | null;
+  year?: number | null;
+  // Restaurant metadata
+  placeId?: string | null;
+  cuisine?: string | null;
+  reviewCount?: number | null;
+  priceLevel?: string | null;
+  neighborhood?: string | null;
+  area?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  beliScore?: number | null;
+  beliList?: "been" | "want_to_try" | null;
+  // Shared rating (TMDB 0-10 or Google 0-5)
+  rating?: number | null;
+};
+
 /**
  * Accounts: either a passwordless guest ("soft account") or linked to Google OAuth.
  * `tokenHash` holds the original guest/claim token hash; additional device sessions
@@ -113,7 +138,15 @@ export const hangouts = pgTable("hangouts", {
   dayEndMin: integer("day_end_min").notNull().default(23 * 60),
   minDurationMin: integer("min_duration_min").notNull().default(120),
   status: text("status").$type<"open" | "locked">().notNull().default("open"),
+  /** Enabled hangout modules (composable: activities, movies, dining). */
+  modules: jsonb("modules").$type<HangoutModule[]>().notNull().default(["activities"]),
+  /** Preferred Bay Area theaters for movie hangouts. */
+  preferredTheaters: jsonb("preferred_theaters").$type<string[]>().notNull().default([]),
+  /** Preferred meal time for dining hangouts (breakfast, brunch, lunch, dinner, drinks, or null for any). */
+  mealType: text("meal_type").$type<MealType | null>(),
   lockedOptionId: text("locked_option_id"),
+  /** For combined hangouts: all locked option IDs (e.g. restaurant + movie). */
+  lockedOptionIds: jsonb("locked_option_ids").$type<string[]>().notNull().default([]),
   lockedDate: text("locked_date"),
   lockedStartMin: integer("locked_start_min"),
   lockedEndMin: integer("locked_end_min"),
@@ -145,7 +178,9 @@ export const options = pgTable(
     hangoutId: text("hangout_id")
       .notNull()
       .references(() => hangouts.id, { onDelete: "cascade" }),
-    type: text("type").$type<"library" | "event" | "link" | "custom">().notNull(),
+    type: text("type").$type<"library" | "event" | "link" | "custom" | "movie" | "restaurant">().notNull(),
+    /** Which hangout module section this option belongs to. */
+    module: text("module").$type<HangoutModule>().notNull().default("activities"),
     title: text("title").notNull(),
     emoji: text("emoji"),
     description: text("description"),
@@ -163,6 +198,7 @@ export const options = pgTable(
     /** Whose library item this came from (may differ from who added it to the hangout). */
     ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
     eventId: text("event_id"),
+    metadata: jsonb("metadata").$type<OptionMetadata | null>(),
     addedBy: text("added_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -227,9 +263,61 @@ export const venueGeocodes = pgTable("venue_geocodes", {
   geocodedAt: timestamp("geocoded_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** A user's saved/ranked restaurants (imported from Beli CSV, Google Places, or added manually). */
+export const userRestaurants = pgTable(
+  "user_restaurants",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    cuisine: text("cuisine"),
+    neighborhood: text("neighborhood"),
+    city: text("city"),
+    address: text("address"),
+    priceTier: text("price_tier"),
+    rating: real("rating"),
+    listType: text("list_type").$type<"been" | "want_to_try">().notNull().default("been"),
+    notes: text("notes"),
+    url: text("url"),
+    placeId: text("place_id"),
+    lat: real("lat"),
+    lng: real("lng"),
+    source: text("source").$type<"beli_csv" | "google_places" | "manual">().notNull().default("manual"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("user_restaurants_user_idx").on(t.userId)],
+);
+
+/** Short-lived cache for external API calls (TMDB, SerpApi showtimes, Google Places). */
+export const apiCache = pgTable(
+  "api_cache",
+  {
+    key: text("key").primaryKey(),
+    provider: text("provider").notNull(),
+    payload: jsonb("payload").$type<unknown>().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("api_cache_provider_idx").on(t.provider)],
+);
+
+/** Monthly request counters to keep external free-tier APIs strictly under budget. */
+export const apiUsage = pgTable(
+  "api_usage",
+  {
+    provider: text("provider").notNull(),
+    month: text("month").notNull(),
+    calls: integer("calls").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.month] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type UserActivity = typeof userActivities.$inferSelect;
 export type BoardGameRow = typeof boardGames.$inferSelect;
+export type UserRestaurantRow = typeof userRestaurants.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type NewEventRow = typeof events.$inferInsert;
 export type Hangout = typeof hangouts.$inferSelect;

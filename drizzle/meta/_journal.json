@@ -36,6 +36,20 @@
       "when": 1796614149887,
       "tag": "0004_fix_event_lng",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796620000000,
+      "tag": "0005_modules_movies_dining",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796625000000,
+      "tag": "0006_meal_type",
+      "breakpoints": true
     }
   ]
 }

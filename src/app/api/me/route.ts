@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { handle, HttpError, json, parseBody } from "@/lib/api";
@@ -10,9 +10,9 @@ export const GET = handle(async () => {
   const googleEnabled = isGoogleEnabled();
   const bggApiEnabled = isBggApiEnabled();
   const user = await getCurrentUser();
-  if (!user) return json<MeDTO>({ user: null, library: [], boardGames: [], googleEnabled, bggApiEnabled });
+  if (!user) return json<MeDTO>({ user: null, library: [], boardGames: [], restaurants: [], googleEnabled, bggApiEnabled });
   const db = await getDb();
-  const [library, boardGames] = await Promise.all([
+  const [library, boardGames, restaurants] = await Promise.all([
     db
       .select({
         id: schema.userActivities.id,
@@ -42,8 +42,29 @@ export const GET = handle(async () => {
       .from(schema.boardGames)
       .where(eq(schema.boardGames.userId, user.id))
       .orderBy(asc(schema.boardGames.title)),
+    db
+      .select({
+        id: schema.userRestaurants.id,
+        name: schema.userRestaurants.name,
+        cuisine: schema.userRestaurants.cuisine,
+        neighborhood: schema.userRestaurants.neighborhood,
+        city: schema.userRestaurants.city,
+        address: schema.userRestaurants.address,
+        priceTier: schema.userRestaurants.priceTier,
+        rating: schema.userRestaurants.rating,
+        listType: schema.userRestaurants.listType,
+        notes: schema.userRestaurants.notes,
+        url: schema.userRestaurants.url,
+        placeId: schema.userRestaurants.placeId,
+        lat: schema.userRestaurants.lat,
+        lng: schema.userRestaurants.lng,
+        source: schema.userRestaurants.source,
+      })
+      .from(schema.userRestaurants)
+      .where(eq(schema.userRestaurants.userId, user.id))
+      .orderBy(desc(schema.userRestaurants.rating), asc(schema.userRestaurants.name)),
   ]);
-  return json<MeDTO>({ user, library, boardGames, googleEnabled, bggApiEnabled });
+  return json<MeDTO>({ user, library, boardGames, restaurants, googleEnabled, bggApiEnabled });
 });
 
 const NameBody = z.object({ name: z.string().trim().min(1).max(40) });

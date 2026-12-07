@@ -3,6 +3,7 @@ import { getDb, schema } from "@/db";
 import { handle, HttpError, json, parseBody } from "@/lib/api";
 import { getCurrentUser, getOrCreateUser } from "@/lib/auth";
 import { listMyHangouts } from "@/lib/hangouts";
+import { normalizeMealType, normalizeModules } from "@/lib/modules";
 import { daysBetween } from "@/lib/time";
 import { CreateHangoutBody } from "@/lib/validators";
 
@@ -33,6 +34,9 @@ export const POST = handle(async (req: Request) => {
     dayStartMin: body.dayStartMin,
     dayEndMin: body.dayEndMin,
     minDurationMin: body.minDurationMin,
+    modules: normalizeModules(body.modules),
+    preferredTheaters: body.preferredTheaters ?? [],
+    mealType: normalizeMealType(body.mealType),
   });
   await db.insert(schema.participants).values({ hangoutId: id, userId: user.id });
   return json({ id }, { status: 201 });

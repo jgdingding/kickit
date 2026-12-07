@@ -33,6 +33,7 @@ export function useMe() {
     user: data?.user ?? null,
     library: data?.library ?? [],
     boardGames: data?.boardGames ?? [],
+    restaurants: data?.restaurants ?? [],
     googleEnabled: data?.googleEnabled ?? false,
     bggApiEnabled: data?.bggApiEnabled ?? false,
     error,

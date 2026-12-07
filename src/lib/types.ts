@@ -1,3 +1,6 @@
+import type { OptionMetadata } from "@/db/schema";
+import type { HangoutModule, MealType } from "@/lib/modules";
+
 /** Shapes returned by the API and consumed by client components. */
 
 export type VoteValue = 2 | 1 | -2;
@@ -7,11 +10,12 @@ export const VOTE_LABELS: Record<VoteValue, { label: string; emoji: string }> = 
   [-2]: { label: "Nope", emoji: "🙅" },
 } as Record<VoteValue, { label: string; emoji: string }>;
 
-export type OptionType = "library" | "event" | "link" | "custom";
+export type OptionType = "library" | "event" | "link" | "custom" | "movie" | "restaurant";
 
 export type OptionDTO = {
   id: string;
   type: OptionType;
+  module: HangoutModule;
   title: string;
   emoji: string | null;
   description: string | null;
@@ -27,6 +31,7 @@ export type OptionDTO = {
   ownerId: string | null;
   ownerName: string | null;
   eventId: string | null;
+  metadata: OptionMetadata | null;
   addedBy: string | null;
   addedByName: string | null;
   votes: { userId: string; value: number }[];
@@ -52,10 +57,38 @@ export type HangoutCore = {
   dayEndMin: number;
   minDurationMin: number;
   status: "open" | "locked";
+  modules: HangoutModule[];
+  preferredTheaters: string[];
+  mealType: MealType | null;
   lockedOptionId: string | null;
+  lockedOptionIds: string[];
   lockedDate: string | null;
   lockedStartMin: number | null;
   lockedEndMin: number | null;
+};
+
+export type UserRestaurantDTO = {
+  id: string;
+  name: string;
+  cuisine: string | null;
+  neighborhood: string | null;
+  city: string | null;
+  address: string | null;
+  priceTier: string | null;
+  rating: number | null;
+  listType: "been" | "want_to_try";
+  notes: string | null;
+  url: string | null;
+  placeId: string | null;
+  lat: number | null;
+  lng: number | null;
+  source: "beli_csv" | "google_places" | "manual";
+};
+
+export type FeatureFlagsDTO = {
+  tmdbEnabled: boolean;
+  serpApiEnabled: boolean;
+  googlePlacesEnabled: boolean;
 };
 
 export type BoardGameDTO = {
@@ -80,7 +113,10 @@ export type HangoutDTO = {
   groupLibrary: { userId: string; name: string; items: LibraryItemDTO[] }[];
   /** Every participant's board games sub-table (only sent to participants). */
   groupBoardGames: { userId: string; name: string; games: BoardGameDTO[] }[];
+  /** Every participant's saved/Beli restaurants (only sent to participants). */
+  groupRestaurants: { userId: string; name: string; restaurants: UserRestaurantDTO[] }[];
   googleEnabled: boolean;
+  features: FeatureFlagsDTO;
   me: { id: string; name: string; avatarUrl: string | null; isParticipant: boolean; isHost: boolean } | null;
 };
 
@@ -90,6 +126,7 @@ export type HangoutSummary = {
   startDate: string;
   endDate: string;
   status: "open" | "locked";
+  modules: HangoutModule[];
   isHost: boolean;
   participantCount: number;
   respondedCount: number;
@@ -141,6 +178,7 @@ export type MeDTO = {
   user: MeUserDTO | null;
   library: LibraryItemDTO[];
   boardGames: BoardGameDTO[];
+  restaurants: UserRestaurantDTO[];
   googleEnabled: boolean;
   bggApiEnabled: boolean;
 };

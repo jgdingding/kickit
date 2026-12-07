@@ -1,12 +1,15 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db";
 import { HttpError } from "@/lib/api";
 import { isGoogleEnabled, type CurrentUser } from "@/lib/auth";
-import type { BoardGameDTO, HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO } from "@/lib/types";
+import { normalizeMealType, normalizeModules } from "@/lib/modules";
+import { isSerpApiEnabled, isTmdbEnabled } from "@/lib/movies";
+import { isGooglePlacesEnabled } from "@/lib/restaurants";
+import type { BoardGameDTO, HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO, UserRestaurantDTO } from "@/lib/types";
 
-const { hangouts, participants, options, votes, users, userActivities, boardGames } = schema;
+const { hangouts, participants, options, votes, users, userActivities, boardGames, userRestaurants } = schema;
 const owners = alias(users, "owners");
 
 export async function getHangoutOr404(id: string) {
@@ -78,6 +81,7 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
   const optionDTOs: OptionDTO[] = opts.map(({ option: o, addedByName, ownerName }) => ({
     id: o.id,
     type: o.type,
+    module: o.module ?? "activities",
     title: o.title,
     emoji: o.emoji,
     description: o.description,
@@ -93,6 +97,7 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
     ownerId: o.ownerId,
     ownerName: ownerName ?? null,
     eventId: o.eventId,
+    metadata: o.metadata ?? null,
     addedBy: o.addedBy,
     addedByName: addedByName ?? null,
     votes: votesByOption.get(o.id) ?? [],
@@ -100,14 +105,20 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
 
   const isPart = !!user && people.some((p) => p.userId === user.id);
 
-  // Pool everyone's saved activities & board games so friends can pick from the group's stuff.
+  // Pool everyone's saved activities, board games & Beli restaurants so friends can pick from the group's stuff.
   const groupLibrary: HangoutDTO["groupLibrary"] = [];
   const groupBoardGames: HangoutDTO["groupBoardGames"] = [];
+  const groupRestaurants: HangoutDTO["groupRestaurants"] = [];
   if (isPart && people.length) {
     const ids = people.map((p) => p.userId);
-    const [libs, games] = await Promise.all([
+    const [libs, games, rests] = await Promise.all([
       db.select().from(userActivities).where(inArray(userActivities.userId, ids)).orderBy(userActivities.createdAt),
       db.select().from(boardGames).where(inArray(boardGames.userId, ids)).orderBy(asc(boardGames.title)),
+      db
+        .select()
+        .from(userRestaurants)
+        .where(inArray(userRestaurants.userId, ids))
+        .orderBy(desc(userRestaurants.rating), asc(userRestaurants.name)),
     ]);
     for (const p of people) {
       const items: LibraryItemDTO[] = libs
@@ -131,8 +142,35 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
           source: g.source,
         }));
       if (userGames.length) groupBoardGames.push({ userId: p.userId, name: p.name, games: userGames });
+
+      const userRests: UserRestaurantDTO[] = rests
+        .filter((r) => r.userId === p.userId)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          cuisine: r.cuisine,
+          neighborhood: r.neighborhood,
+          city: r.city,
+          address: r.address,
+          priceTier: r.priceTier,
+          rating: r.rating,
+          listType: r.listType,
+          notes: r.notes,
+          url: r.url,
+          placeId: r.placeId,
+          lat: r.lat,
+          lng: r.lng,
+          source: r.source,
+        }));
+      if (userRests.length) groupRestaurants.push({ userId: p.userId, name: p.name, restaurants: userRests });
     }
   }
+
+  const lockedIds = h.lockedOptionIds?.length
+    ? h.lockedOptionIds
+    : h.lockedOptionId
+      ? [h.lockedOptionId]
+      : [];
 
   return {
     hangout: {
@@ -146,7 +184,11 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
       dayEndMin: h.dayEndMin,
       minDurationMin: h.minDurationMin,
       status: h.status,
-      lockedOptionId: h.lockedOptionId,
+      modules: normalizeModules(h.modules),
+      preferredTheaters: h.preferredTheaters ?? [],
+      mealType: normalizeMealType(h.mealType),
+      lockedOptionId: h.lockedOptionId ?? lockedIds[0] ?? null,
+      lockedOptionIds: lockedIds,
       lockedDate: h.lockedDate,
       lockedStartMin: h.lockedStartMin,
       lockedEndMin: h.lockedEndMin,
@@ -162,7 +204,13 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
     options: optionDTOs,
     groupLibrary,
     groupBoardGames,
+    groupRestaurants,
     googleEnabled: isGoogleEnabled(),
+    features: {
+      tmdbEnabled: isTmdbEnabled(),
+      serpApiEnabled: isSerpApiEnabled(),
+      googlePlacesEnabled: isGooglePlacesEnabled(),
+    },
     me: user
       ? { id: user.id, name: user.name, avatarUrl: user.avatarUrl, isParticipant: isPart, isHost: user.id === h.hostId }
       : null,
@@ -178,6 +226,7 @@ export async function listMyHangouts(userId: string): Promise<HangoutSummary[]> 
       startDate: hangouts.startDate,
       endDate: hangouts.endDate,
       status: hangouts.status,
+      modules: hangouts.modules,
       hostId: hangouts.hostId,
       participantCount: sql<number>`(select count(*)::int from ${participants} p where p.hangout_id = ${hangouts.id})`,
       respondedCount: sql<number>`(select count(*)::int from ${participants} p where p.hangout_id = ${hangouts.id} and jsonb_array_length(p.availability) > 0)`,
@@ -193,6 +242,7 @@ export async function listMyHangouts(userId: string): Promise<HangoutSummary[]> 
     startDate: r.startDate,
     endDate: r.endDate,
     status: r.status,
+    modules: normalizeModules(r.modules),
     isHost: r.hostId === userId,
     participantCount: Number(r.participantCount),
     respondedCount: Number(r.respondedCount),

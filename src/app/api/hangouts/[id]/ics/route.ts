@@ -13,13 +13,18 @@ export const GET = handle(async (req: Request, ctx: Ctx) => {
   const h = state.hangout;
   if (h.status !== "locked" || !h.lockedDate || h.lockedStartMin == null || h.lockedEndMin == null)
     throw new HttpError(404, "No plan has been locked in yet");
-  const opt = state.options.find((o) => o.id === h.lockedOptionId);
+  const lockedIds = h.lockedOptionIds.length ? h.lockedOptionIds : h.lockedOptionId ? [h.lockedOptionId] : [];
+  const lockedOpts = lockedIds
+    .map((oid) => state.options.find((o) => o.id === oid))
+    .filter((o): o is NonNullable<typeof o> => Boolean(o));
+  const titleSummary = lockedOpts.length ? lockedOpts.map((o) => o.title).join(" + ") : null;
+  const locationSummary = lockedOpts.map((o) => o.location).filter(Boolean).join(" / ") || null;
   const origin = new URL(req.url).origin;
   const ics = buildICS({
     uid: `${h.id}@kickit`,
-    title: opt ? `${h.title}: ${opt.title}` : h.title,
-    description: opt?.description ?? h.description,
-    location: opt?.location ?? null,
+    title: titleSummary ? `${h.title}: ${titleSummary}` : h.title,
+    description: lockedOpts.map((o) => o.description).filter(Boolean).join("\n\n") || h.description,
+    location: locationSummary,
     date: h.lockedDate,
     startMin: h.lockedStartMin,
     endMin: h.lockedEndMin,

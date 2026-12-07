@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractDetailsFromText, parseUnfurlHtml } from "@/lib/unfurl";
+import { extractDetailsFromText, extractDetailsFromUrl, parseUnfurlHtml } from "@/lib/unfurl";
 
 describe("unfurl", () => {
   it("extracts title, caption, date, time, location, and image from Instagram OpenGraph HTML", () => {
@@ -51,5 +51,74 @@ Tickets for fro-yo will be honored from 12-3pm and from 3-4:30pm no tickets are 
       priceText: "$25–$40",
       isFree: false,
     });
+  });
+
+  it("extracts place name, city, and coords from Google Maps canonical URLs and ignores generic Google Maps OG boilerplate", () => {
+    const mapsUrl =
+      "https://www.google.com/maps/place/Pineapple+King+Bakery+-+San+Francisco/@37.763061,-122.4798128,16.03z/data=!4m6!3m5!1s0x808587657d6e6007:0xbf8260323811d52a!8m2!3d37.7634119!4d-122.4784666";
+    const hints = extractDetailsFromUrl(mapsUrl);
+    expect(hints).toMatchObject({
+      title: "Pineapple King Bakery",
+      location: "San Francisco",
+      kind: "google_maps",
+    });
+    expect(hints.lat).toBeCloseTo(37.7634, 3);
+    expect(hints.lng).toBeCloseTo(-122.4785, 3);
+
+    const html = `<html><head>
+      <title>Google Maps</title>
+      <meta property="og:title" content="Google Maps" />
+      <meta property="og:description" content="Find local businesses, view maps and get driving directions in Google Maps." />
+      <meta property="og:image" content="https://maps.google.com/maps/api/staticmap?center=37.76,-122.48" />
+    </head></html>`;
+    const parsed = parseUnfurlHtml(html, mapsUrl, "2026-12-06");
+    expect(parsed.title).toBe("Pineapple King Bakery");
+    expect(parsed.location).toBe("San Francisco");
+    expect(parsed.description).toBeNull();
+    expect(parsed.imageUrl).toContain("staticmap");
+  });
+
+  it("extracts movie title, date, and theater hint from Regal and AMC URLs", () => {
+    const regal = extractDetailsFromUrl(
+      "https://www.regmovies.com/movies/the-hunger-games-sunrise-on-the-reaping-ho00022465?date=12-06-2026&site=1464&id=115952",
+    );
+    expect(regal).toMatchObject({
+      title: "The Hunger Games Sunrise on the Reaping",
+      location: "Regal Cinemas",
+      date: "2026-12-06",
+      kind: "movie",
+    });
+
+    const amc = extractDetailsFromUrl(
+      "https://www.amctheatres.com/movies/dune-part-two-68421?date=2026-12-12",
+    );
+    expect(amc).toMatchObject({
+      title: "Dune Part Two",
+      location: "AMC Theatres",
+      date: "2026-12-12",
+      kind: "movie",
+    });
+  });
+
+  it("parses schema.org Restaurant JSON-LD from restaurant websites", () => {
+    const html = `<html><head>
+      <title>Nopa SF</title>
+      <script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Restaurant",
+        name: "Nopa",
+        servesCuisine: ["Californian", "American"],
+        priceRange: "$$$",
+        address: { streetAddress: "560 Divisadero St", addressLocality: "San Francisco", addressRegion: "CA" },
+        description: "Organic wood-fired cuisine and craft cocktails.",
+      })}</script>
+    </head></html>`;
+    const parsed = parseUnfurlHtml(html, "https://www.nopasf.com", "2026-12-06");
+    expect(parsed).toMatchObject({
+      title: "Nopa",
+      location: "560 Divisadero St, San Francisco, CA",
+      priceText: "$$$",
+    });
+    expect(parsed.description).toContain("Californian");
   });
 });

@@ -3,8 +3,10 @@ import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { handle, HttpError, json, parseBody } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
-import { getHangoutOr404, getHangoutState } from "@/lib/hangouts";
+import { getHangoutOr404, getHangoutState, isParticipant } from "@/lib/hangouts";
+import { normalizeMealType, normalizeModules } from "@/lib/modules";
 import { daysBetween } from "@/lib/time";
+import { HangoutModuleSchema, MealTypeSchema } from "@/lib/validators";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,10 +24,14 @@ const PatchBody = z.object({
   dayStartMin: z.number().int().min(0).max(1440).optional(),
   dayEndMin: z.number().int().min(0).max(1440).optional(),
   minDurationMin: z.number().int().min(30).max(720).optional(),
+  modules: z.array(HangoutModuleSchema).min(1).max(3).optional(),
+  preferredTheaters: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+  mealType: MealTypeSchema.nullable().optional(),
   /** Lock in a plan, or pass null to reopen. */
   lock: z
     .object({
       optionId: z.string().nullable(),
+      optionIds: z.array(z.string()).optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       startMin: z.number().int().min(0).max(1440),
       endMin: z.number().int().min(0).max(1440 + 360),
@@ -38,8 +44,27 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const { id } = await ctx.params;
   const user = await getCurrentUser();
   const h = await getHangoutOr404(id);
-  if (!user || user.id !== h.hostId) throw new HttpError(403, "Only the host can edit this hangout");
   const body = await parseBody(req, PatchBody);
+
+  // Any participant can update preferred theaters or meal time collaboratively;
+  // everything else is host-only.
+  const onlyCollabPrefs =
+    (body.preferredTheaters !== undefined || body.mealType !== undefined) &&
+    body.title === undefined &&
+    body.description === undefined &&
+    body.startDate === undefined &&
+    body.endDate === undefined &&
+    body.dayStartMin === undefined &&
+    body.dayEndMin === undefined &&
+    body.minDurationMin === undefined &&
+    body.modules === undefined &&
+    body.lock === undefined;
+
+  if (onlyCollabPrefs) {
+    if (!user || !(await isParticipant(id, user.id))) throw new HttpError(403, "Join this hangout first");
+  } else if (!user || user.id !== h.hostId) {
+    throw new HttpError(403, "Only the host can edit this hangout");
+  }
 
   const update: Partial<typeof schema.hangouts.$inferInsert> = {};
   if (body.title !== undefined) update.title = body.title;
@@ -49,6 +74,9 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   if (body.dayStartMin !== undefined) update.dayStartMin = body.dayStartMin;
   if (body.dayEndMin !== undefined) update.dayEndMin = body.dayEndMin;
   if (body.minDurationMin !== undefined) update.minDurationMin = body.minDurationMin;
+  if (body.modules !== undefined) update.modules = normalizeModules(body.modules);
+  if (body.preferredTheaters !== undefined) update.preferredTheaters = [...new Set(body.preferredTheaters)];
+  if (body.mealType !== undefined) update.mealType = normalizeMealType(body.mealType);
 
   const start = update.startDate ?? h.startDate;
   const end = update.endDate ?? h.endDate;
@@ -60,14 +88,21 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
     Object.assign(update, {
       status: "open",
       lockedOptionId: null,
+      lockedOptionIds: [],
       lockedDate: null,
       lockedStartMin: null,
       lockedEndMin: null,
     });
   } else if (body.lock) {
+    const ids = body.lock.optionIds?.length
+      ? body.lock.optionIds
+      : body.lock.optionId
+        ? [body.lock.optionId]
+        : [];
     Object.assign(update, {
       status: "locked",
-      lockedOptionId: body.lock.optionId,
+      lockedOptionId: ids[0] ?? null,
+      lockedOptionIds: ids,
       lockedDate: body.lock.date,
       lockedStartMin: body.lock.startMin,
       lockedEndMin: body.lock.endMin,

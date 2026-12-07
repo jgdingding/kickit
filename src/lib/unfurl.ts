@@ -1,9 +1,11 @@
 import * as cheerio from "cheerio";
 import type { UnfurlResult } from "@/lib/types";
 import { todayLA } from "@/lib/time";
-import { cleanText, extractJsonLdEvents, fetchText } from "@/lib/scrapers/util";
+import { cleanText, extractJsonLdEvents } from "@/lib/scrapers/util";
 
 const PREVIEW_UA = "KickitLinkPreview/1.0 (+https://kickit-one.vercel.app)";
+const BROWSER_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const GENERIC_TITLES = new Set([
   "instagram",
@@ -12,14 +14,23 @@ const GENERIC_TITLES = new Set([
   "x",
   "twitter",
   "youtube",
+  "google maps",
+  "google",
   "log in",
   "login",
   "sign in",
   "sign up",
   "just a moment...",
+  "attention required! | cloudflare",
   "access denied",
   "page not found",
 ]);
+
+const GENERIC_DESCS = [
+  /^find local businesses, view maps and get driving directions in google maps\.?$/i,
+];
+
+const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with"]);
 
 /** Blocks obvious SSRF targets (localhost, private ranges, metadata endpoints). */
 export function isSafePublicUrl(raw: string): boolean {
@@ -43,7 +54,230 @@ function isUselessTitle(title: string | null | undefined, siteName?: string | nu
   if (!t || t.length < 2) return true;
   if (GENERIC_TITLES.has(t)) return true;
   if (siteName && t === siteName.trim().toLowerCase()) return true;
+  if (/cloudflare|access denied|robot or human|captcha/i.test(t)) return true;
   return false;
+}
+
+function isUselessDescription(desc: string | null | undefined): boolean {
+  if (!desc) return true;
+  const d = desc.trim();
+  if (!d) return true;
+  return GENERIC_DESCS.some((re) => re.test(d));
+}
+
+function slugToTitle(slug: string): string {
+  const words = slug
+    .replace(/[-_+]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  return words
+    .map((w, i) => {
+      const low = w.toLowerCase();
+      if (i > 0 && SMALL_WORDS.has(low)) return low;
+      if (/^(imax|3d|4dx|rpx|dolby|vip)$/i.test(w)) return w.toUpperCase();
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    })
+    .join(" ");
+}
+
+function parseQueryDate(raw: string | null): string | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  // YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // MM-DD-YYYY or MM/DD/YYYY
+  const mdy = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(s);
+  if (mdy) {
+    const mm = Number(mdy[1]);
+    const dd = Number(mdy[2]);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${mdy[3]}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+export type UrlHints = {
+  title: string | null;
+  location: string | null;
+  date: string | null;
+  siteName: string | null;
+  lat: number | null;
+  lng: number | null;
+  kind: "google_maps" | "movie" | null;
+};
+
+/**
+ * Extracts structured details directly from well-known URL formats (Google Maps place URLs,
+ * Regal / AMC / Cinemark / Alamo Drafthouse / Fandango / Letterboxd movie links).
+ * Works even when a site blocks bots or returns a JS-only shell.
+ */
+export function extractDetailsFromUrl(rawUrl: string): UrlHints {
+  const empty: UrlHints = { title: null, location: null, date: null, siteName: null, lat: null, lng: null, kind: null };
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return empty;
+  }
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+
+  // 1. Google Maps canonical URLs: /maps/place/Pineapple+King+Bakery+-+San+Francisco/@37.76,-122.47,...
+  if (/(?:^|\.)google\.[a-z.]+$/i.test(host) && path.startsWith("/maps")) {
+    let rawPlace: string | null = null;
+    const placeMatch = /\/maps\/place\/([^/]+)/.exec(path);
+    if (placeMatch) {
+      rawPlace = decodeURIComponent(placeMatch[1].replace(/\+/g, " ")).trim();
+    } else {
+      const q = u.searchParams.get("q") ?? u.searchParams.get("query");
+      if (q && !/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(q.trim())) {
+        rawPlace = q.trim();
+      }
+    }
+
+    // Prefer exact pin coords (!3dLAT!4dLNG) over viewport center (@LAT,LNG).
+    let lat: number | null = null;
+    let lng: number | null = null;
+    const pinCoords = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(rawUrl);
+    const atCoords = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(rawUrl);
+    const cm = pinCoords ?? atCoords;
+    if (cm) {
+      lat = Number.parseFloat(cm[1]);
+      lng = Number.parseFloat(cm[2]);
+    }
+
+    // If place name ends with " - San Francisco" or ", San Francisco, CA", split out location nicely.
+    let title = rawPlace;
+    let location: string | null = null;
+    if (rawPlace) {
+      const dashCity = /^(.+?)\s+-\s+(San Francisco|Oakland|Berkeley|San Jose|Palo Alto|Mountain View|Daly City|Emeryville|Alameda|Marin|San Mateo|Redwood City|Sunnyvale|Santa Clara|Sausalito)$/i.exec(
+        rawPlace,
+      );
+      if (dashCity) {
+        title = dashCity[1].trim();
+        location = dashCity[2].trim();
+      } else if (rawPlace.includes(",")) {
+        const [first, ...rest] = rawPlace.split(",").map((s) => s.trim());
+        if (first && rest.length) {
+          title = first;
+          location = rest.join(", ");
+        }
+      }
+    }
+
+    return {
+      title: title || null,
+      location,
+      date: null,
+      siteName: "Google Maps",
+      lat,
+      lng,
+      kind: "google_maps",
+    };
+  }
+
+  // 2. Movie theater & film URLs
+  const queryDate =
+    parseQueryDate(u.searchParams.get("date")) ??
+    parseQueryDate(u.searchParams.get("showdate")) ??
+    parseQueryDate(u.searchParams.get("d"));
+
+  // Regal: /movies/the-hunger-games-sunrise-on-the-reaping-ho00022465?date=12-06-2026
+  if (/(?:^|\.)regmovies\.com$/i.test(host)) {
+    const m = /\/movies\/([^/]+)/i.exec(path);
+    const slug = m ? m[1].replace(/-ho\d+$/i, "") : null;
+    return {
+      title: slug ? slugToTitle(slug) : null,
+      location: "Regal Cinemas",
+      date: queryDate,
+      siteName: "Regal",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // AMC: /movies/the-hunger-games-74521 or /movie-theatres/.../showtimes/all/2026-12-06/...
+  if (/(?:^|\.)amctheatres\.com$/i.test(host)) {
+    const m = /\/movies\/([^/]+)/i.exec(path);
+    const slug = m ? m[1].replace(/-\d{4,}$/, "") : null;
+    const pathDate = /\/(\d{4}-\d{2}-\d{2})(?:\/|$)/.exec(path)?.[1] ?? null;
+    const theaterSlug = /\/movie-theatres\/[^/]+\/([^/]+)/i.exec(path)?.[1];
+    return {
+      title: slug ? slugToTitle(slug) : null,
+      location: theaterSlug ? slugToTitle(theaterSlug) : "AMC Theatres",
+      date: queryDate ?? pathDate,
+      siteName: "AMC Theatres",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // Cinemark: /movies/some-movie-title
+  if (/(?:^|\.)cinemark\.com$/i.test(host)) {
+    const m = /\/movies\/([^/]+)/i.exec(path);
+    const slug = m ? m[1].replace(/-\d{4,}$/, "") : null;
+    return {
+      title: slug ? slugToTitle(slug) : null,
+      location: "Cinemark",
+      date: queryDate,
+      siteName: "Cinemark",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // Alamo Drafthouse: /sf/show/some-movie-title
+  if (/(?:^|\.)drafthouse\.com$/i.test(host)) {
+    const m = /\/show\/([^/]+)/i.exec(path);
+    const slug = m ? m[1] : null;
+    const isSf = /^\/sf\b/i.test(path);
+    return {
+      title: slug ? slugToTitle(slug) : null,
+      location: isSf ? "Alamo Drafthouse New Mission" : "Alamo Drafthouse",
+      date: queryDate,
+      siteName: "Alamo Drafthouse",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // Fandango: /dune-part-two-2024-230720/movie-overview
+  if (/(?:^|\.)fandango\.com$/i.test(host)) {
+    const m = /^\/([^/]+)\/(?:movie-overview|movie-times)/i.exec(path);
+    const slug = m ? m[1].replace(/-\d{5,}$/, "").replace(/-(?:19|20)\d{2}$/, "") : null;
+    return {
+      title: slug ? slugToTitle(slug) : null,
+      location: null,
+      date: queryDate,
+      siteName: "Fandango",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // Letterboxd: /film/anora/
+  if (/(?:^|\.)letterboxd\.com$/i.test(host)) {
+    const m = /\/film\/([^/]+)/i.exec(path);
+    return {
+      title: m ? slugToTitle(m[1]) : null,
+      location: null,
+      date: null,
+      siteName: "Letterboxd",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  return empty;
 }
 
 const MONTHS: Record<string, number> = {
@@ -70,7 +304,6 @@ function resolveMonthDay(month: number, day: number, explicitYear: number | null
     return `${y}-${pad(month)}-${pad(day)}`;
   }
   const [refY, refM] = refDate.split("-").map(Number);
-  // If we're in Dec and the post says Jan, roll to next year; if we're in Jan and it says Dec, stay/roll sensibly.
   let y = refY;
   if (refM >= 11 && month <= 2) y = refY + 1;
   return `${y}-${pad(month)}-${pad(day)}`;
@@ -98,12 +331,10 @@ export function extractDetailsFromText(
   };
   if (!text) return out;
 
-  // 1. Date: "December 6", "Dec 6th", "Sunday, 12/6", "12/6/26"
   const monthNameMatch = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{2,4}))?\b/i.exec(
     text,
   );
   const slashMatch = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/.exec(text);
-  // Pick whichever date appears earlier in the caption (often the event date comes before an RSVP date).
   const candidates: { idx: number; date: string }[] = [];
   if (monthNameMatch) {
     const d = resolveMonthDay(
@@ -126,7 +357,6 @@ export function extractDetailsFromText(
   candidates.sort((a, b) => a.idx - b.idx);
   if (candidates[0]) out.date = candidates[0].date;
 
-  // 2. Time range: "12-3pm", "12pm-3pm", "3–4:30pm", "6:00 - 9:00 p.m.", "from 7pm to 10pm"
   const rangeRe =
     /\b(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?\s*(?:[-–—]|to)\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?\b/i;
   const rm = rangeRe.exec(text);
@@ -140,7 +370,6 @@ export function extractDetailsFromText(
     if (rm[3]) {
       startMer = rm[3].toLowerCase() as "a" | "p";
     } else if (endMer === "p") {
-      // "10-2pm" -> 10am to 2pm; "12-3pm" -> 12pm to 3pm; "3-6pm" -> 3pm to 6pm
       startMer = h1 < 12 && h1 > h2 ? "a" : "p";
     } else {
       startMer = "a";
@@ -154,7 +383,6 @@ export function extractDetailsFromText(
     }
   }
 
-  // 3. Location: pin emoji, explicit label, "hosted at @handle", or street address.
   const pinLoc = /📍\s*([^\n|•!]{2,90})/.exec(text);
   const labelLoc = /\b(?:location|where|venue)\s*[:\-]\s*([^\n|•!]{2,90})/i.exec(text);
   const hostedAt = /\b(?:hosted\s+at|happening\s+at|located\s+at|join\s+us\s+at|at)\s+(@[a-z0-9._]{2,40})\b/i.exec(text);
@@ -164,7 +392,6 @@ export function extractDetailsFromText(
   const rawLoc = (pinLoc?.[1] ?? labelLoc?.[1])?.split(/\.\s+/)[0] ?? hostedAt?.[1] ?? streetAddr?.[1] ?? null;
   if (rawLoc) out.location = rawLoc.replace(/[.,!;\s]+$/, "").trim().slice(0, 140);
 
-  // 4. Price: "$15", "$20-$30", or "free entry / admission / no cover"
   const priceRange = /\$\s*(\d+(?:\.\d{2})?)\s*[-–—]\s*\$?\s*(\d+(?:\.\d{2})?)/.exec(text);
   const priceSingle = /\$\s*(\d+(?:\.\d{2})?)/.exec(text);
   if (priceRange) {
@@ -181,11 +408,92 @@ export function extractDetailsFromText(
   return out;
 }
 
+/** Extracts Restaurant / FoodEstablishment / LocalBusiness / Movie JSON-LD from websites. */
+function extractJsonLdPlaceOrMovie(html: string): Partial<UnfurlResult> | null {
+  const $ = cheerio.load(html);
+  const PLACE_TYPES = new Set([
+    "Restaurant",
+    "FoodEstablishment",
+    "Bakery",
+    "CafeOrCoffeeShop",
+    "BarOrPub",
+    "FastFoodRestaurant",
+    "IceCreamShop",
+    "LocalBusiness",
+    "Movie",
+    "ScreeningEvent",
+  ]);
+
+  const walk = (node: unknown): Record<string, unknown>[] => {
+    if (!node || typeof node !== "object") return [];
+    if (Array.isArray(node)) return node.flatMap(walk);
+    const obj = node as Record<string, unknown>;
+    const types = Array.isArray(obj["@type"]) ? obj["@type"] : obj["@type"] ? [obj["@type"]] : [];
+    const hits = types.some((t) => typeof t === "string" && PLACE_TYPES.has(t)) ? [obj] : [];
+    const graph = Array.isArray(obj["@graph"]) ? obj["@graph"].flatMap(walk) : [];
+    return [...hits, ...graph];
+  };
+
+  for (const el of $('script[type="application/ld+json"]').toArray()) {
+    const raw = $(el).text().trim();
+    if (!raw) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const items = walk(parsed);
+    const item = items[0];
+    if (!item) continue;
+
+    const name = typeof item.name === "string" ? cleanText(item.name, 140) : null;
+    const desc = typeof item.description === "string" ? cleanText(item.description, 600) : null;
+    const priceRange = typeof item.priceRange === "string" ? cleanText(item.priceRange, 40) : null;
+    const cuisine = Array.isArray(item.servesCuisine)
+      ? item.servesCuisine.filter((c): c is string => typeof c === "string").join(", ")
+      : typeof item.servesCuisine === "string"
+        ? item.servesCuisine
+        : null;
+
+    let imageUrl: string | null = null;
+    if (typeof item.image === "string") imageUrl = item.image;
+    else if (Array.isArray(item.image) && typeof item.image[0] === "string") imageUrl = item.image[0];
+    else if (item.image && typeof item.image === "object" && typeof (item.image as Record<string, unknown>).url === "string") {
+      imageUrl = (item.image as Record<string, unknown>).url as string;
+    }
+
+    let location: string | null = null;
+    const addr = item.address;
+    if (typeof addr === "string") {
+      location = cleanText(addr, 180);
+    } else if (addr && typeof addr === "object") {
+      const a = addr as Record<string, unknown>;
+      const bits = [a.streetAddress, a.addressLocality, a.addressRegion].filter(
+        (x): x is string => typeof x === "string" && Boolean(x.trim()),
+      );
+      if (bits.length) location = cleanText(bits.join(", "), 180);
+    } else if (item.location && typeof item.location === "object") {
+      const loc = item.location as Record<string, unknown>;
+      if (typeof loc.name === "string") location = cleanText(loc.name, 180);
+    }
+
+    const combinedDesc = [cuisine ? `Cuisine: ${cuisine}` : null, desc].filter(Boolean).join(" · ") || null;
+    return {
+      title: name,
+      description: combinedDesc,
+      imageUrl,
+      location,
+      priceText: priceRange,
+    };
+  }
+  return null;
+}
+
 /** Tidies Instagram OpenGraph caption wrappers and extracts a crisp title + full caption. */
 function parseInstagramMeta(rawTitle: string | null, rawDesc: string | null): { title: string | null; caption: string | null } {
   let caption: string | null = null;
   if (rawDesc) {
-    // Format: `680 likes, 9 comments - room.sf on November 29, 2026: "actual caption...".`
     const m = /^\d[\d,.KMkm]*\s+likes?,\s+\d[\d,.KMkm]*\s+comments?\s*-\s*[^:]+:\s*"([\s\S]+?)"\.?\s*$/i.exec(rawDesc.trim());
     caption = (m ? m[1] : rawDesc).trim();
   }
@@ -195,7 +503,6 @@ function parseInstagramMeta(rawTitle: string | null, rawDesc: string | null): { 
   }
   if (!caption) return { title: null, caption: null };
 
-  // Build a crisp title from the first sentence/line of the caption (strip trailing hashtags).
   const firstLine = caption
     .split(/\r?\n/)[0]
     .replace(/#\w+/g, "")
@@ -208,6 +515,7 @@ function parseInstagramMeta(rawTitle: string | null, rawDesc: string | null): { 
 }
 
 export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()): UnfurlResult {
+  const urlHints = extractDetailsFromUrl(url);
   const result: UnfurlResult = {
     url,
     title: null,
@@ -219,7 +527,7 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
     endTime: null,
     priceText: null,
     isFree: null,
-    siteName: null,
+    siteName: urlHints.siteName,
   };
 
   const $ = cheerio.load(html);
@@ -228,7 +536,7 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
 
   const ogTitle = meta("og:title");
   const ogDesc = meta("og:description") ?? meta("description") ?? meta("twitter:description");
-  result.siteName = meta("og:site_name");
+  result.siteName = meta("og:site_name") ?? result.siteName;
   result.imageUrl = meta("og:image") ?? meta("twitter:image");
 
   const isInstagram = /(?:^|\.)instagram\.com$/i.test(new URL(url).hostname) || result.siteName === "Instagram";
@@ -242,8 +550,9 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
   } else {
     const rawTitle = cleanText(ogTitle ?? meta("twitter:title") ?? $("title").first().text(), 140);
     result.title = isUselessTitle(rawTitle, result.siteName) ? null : rawTitle;
-    result.description = cleanText(ogDesc, 600);
-    rawCaptionForExtraction = [ogTitle, ogDesc].filter(Boolean).join("\n");
+    const cleanedDesc = cleanText(ogDesc, 600);
+    result.description = isUselessDescription(cleanedDesc) ? null : cleanedDesc;
+    rawCaptionForExtraction = [result.title, result.description].filter(Boolean).join("\n");
   }
 
   const ev = extractJsonLdEvents(html, url)[0];
@@ -261,9 +570,22 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
     } else if (ev.priceMin != null) {
       result.priceText = ev.priceMax && ev.priceMax > ev.priceMin ? `$${ev.priceMin}–$${ev.priceMax}` : `$${ev.priceMin}`;
     }
+  } else {
+    const placeOrMovie = extractJsonLdPlaceOrMovie(html);
+    if (placeOrMovie) {
+      result.title = placeOrMovie.title ?? result.title;
+      result.description = placeOrMovie.description ?? result.description;
+      result.imageUrl = placeOrMovie.imageUrl ?? result.imageUrl;
+      result.location = placeOrMovie.location ?? result.location;
+      result.priceText = placeOrMovie.priceText ?? result.priceText;
+    }
   }
 
-  // Fill any missing structured fields (date, time, location, price) from caption text.
+  // Merge URL hints (critical for Google Maps place URLs & movie ticketing URLs).
+  result.title ??= urlHints.title;
+  result.location ??= urlHints.location;
+  result.date ??= urlHints.date;
+
   if (rawCaptionForExtraction) {
     const guessed = extractDetailsFromText(rawCaptionForExtraction, refDate);
     result.date ??= guessed.date;
@@ -274,25 +596,149 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
     result.isFree ??= guessed.isFree;
   }
 
-  if (isUselessTitle(result.title, result.siteName)) result.title = null;
+  if (isUselessTitle(result.title, result.siteName)) result.title = urlHints.title;
+  return result;
+}
+
+async function fetchPage(url: string, userAgent: string): Promise<{ ok: boolean; status: number; finalUrl: string; html: string }> {
+  const res = await fetch(url, {
+    redirect: "follow",
+    headers: {
+      "User-Agent": userAgent,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    signal: AbortSignal.timeout(8000),
+    cache: "no-store",
+  });
+  const finalUrl = res.url && isSafePublicUrl(res.url) ? res.url : url;
+  const html = await res.text().catch(() => "");
+  return { ok: res.ok, status: res.status, finalUrl, html };
+}
+
+/** Optional enrichment using configured TMDB / Google Places APIs when available. */
+async function enrichFromHints(result: UnfurlResult, hints: UrlHints): Promise<UnfurlResult> {
+  if (hints.kind === "google_maps" && hints.title) {
+    try {
+      const { isGooglePlacesEnabled, searchRestaurants } = await import("@/lib/restaurants");
+      if (isGooglePlacesEnabled()) {
+        const res = await searchRestaurants({
+          query: hints.title,
+          nearLat: hints.lat,
+          nearLng: hints.lng,
+        });
+        const top = res.results[0];
+        if (top) {
+          result.title = top.name;
+          result.location = top.address || top.neighborhood || result.location;
+          result.priceText = top.priceTier ?? result.priceText;
+          const descBits = [
+            top.cuisine,
+            top.rating != null ? `★ ${top.rating}${top.reviewCount ? ` (${top.reviewCount.toLocaleString()})` : ""}` : null,
+            top.summary,
+          ].filter(Boolean);
+          if (descBits.length) result.description = descBits.join(" · ");
+        }
+      }
+    } catch {
+      // Enrichment is best-effort; URL details remain intact.
+    }
+  } else if (hints.kind === "movie" && hints.title) {
+    try {
+      const { isTmdbEnabled, searchTmdbMovies } = await import("@/lib/movies");
+      if (isTmdbEnabled()) {
+        const res = await searchTmdbMovies(hints.title);
+        const top = res.movies[0];
+        if (top) {
+          result.title = top.title;
+          result.imageUrl ??= top.posterUrl;
+          const bits = [top.year ? String(top.year) : null, top.runtimeMin ? `${top.runtimeMin} min` : null, top.rating ? `★ ${top.rating}` : null]
+            .filter(Boolean)
+            .join(" · ");
+          result.description ??= top.overview ? `${bits ? `${bits} — ` : ""}${top.overview}`.slice(0, 400) : bits || null;
+        }
+      }
+    } catch {
+      // Best-effort only.
+    }
+  }
   return result;
 }
 
 /**
- * Reads OpenGraph + JSON-LD from a pasted link (Instagram post, Eventbrite, Partiful, etc.)
- * to prefill an activity. Users can always edit the result.
+ * Reads OpenGraph + JSON-LD + URL structure (Google Maps, Regal/AMC/Cinemark/Alamo,
+ * Instagram, Eventbrite, Partiful, restaurant websites) to prefill an option.
  */
-export async function unfurl(url: string): Promise<UnfurlResult> {
-  // Identify honestly as a link previewer first: platforms like Instagram serve full OpenGraph
-  // tags to link previewers, whereas browser UAs receive an empty client-side shell.
+export async function unfurl(url: string): Promise<UnfurlResult & { note?: string }> {
+  let finalUrl = url;
+  let blocked = false;
+  let best: UnfurlResult | null = null;
+
+  // 1. Identify honestly as a link previewer first (Instagram serves full OG tags to previewers,
+  //    and maps.app.goo.gl resolves straight to the canonical Google Maps place URL).
   try {
-    const previewHtml = await fetchText(url, { timeoutMs: 8000, headers: { "User-Agent": PREVIEW_UA } });
-    const parsed = parseUnfurlHtml(previewHtml, url);
-    if (parsed.title || parsed.description || parsed.imageUrl) return parsed;
+    const first = await fetchPage(url, PREVIEW_UA);
+    finalUrl = first.finalUrl;
+    if (first.ok) {
+      const parsed = parseUnfurlHtml(first.html, finalUrl);
+      if (parsed.title || parsed.description || parsed.imageUrl) {
+        best = parsed;
+      }
+    } else if (first.status === 403 || first.status === 429) {
+      blocked = true;
+    }
   } catch {
-    // Fall through to standard browser UA below.
+    // Fall through to standard UA / URL hint extraction.
   }
 
-  const browserHtml = await fetchText(url, { timeoutMs: 8000 });
-  return parseUnfurlHtml(browserHtml, url);
+  // 2. If preview UA got an empty shell (not a 403/429 block), try standard UA once.
+  if (!best && !blocked) {
+    try {
+      const second = await fetchPage(finalUrl, BROWSER_UA);
+      finalUrl = second.finalUrl;
+      if (second.ok) {
+        const parsed = parseUnfurlHtml(second.html, finalUrl);
+        if (parsed.title || parsed.description || parsed.imageUrl) {
+          best = parsed;
+        }
+      } else if (second.status === 403 || second.status === 429) {
+        blocked = true;
+      }
+    } catch {
+      // Fall through to URL hints.
+    }
+  }
+
+  const hints = extractDetailsFromUrl(finalUrl);
+  if (!best) {
+    best = {
+      url,
+      title: hints.title,
+      description: null,
+      imageUrl: null,
+      location: hints.location,
+      date: hints.date,
+      startTime: null,
+      endTime: null,
+      priceText: null,
+      isFree: null,
+      siteName: hints.siteName,
+    };
+  } else {
+    // Preserve the user's pasted URL (e.g. short link) while keeping canonical extracted metadata.
+    best.url = url;
+  }
+
+  best = await enrichFromHints(best, hints);
+
+  if (blocked && (best.title || best.date || best.location)) {
+    return {
+      ...best,
+      note: "This site blocks full page previews, so we pulled the movie & date from the link. Fill in any missing details below.",
+    };
+  }
+  if (!best.title && !best.description && !best.imageUrl) {
+    throw new Error("Couldn't read that page");
+  }
+  return best;
 }

@@ -11,6 +11,7 @@ import { EventMap } from "@/components/event-map";
 import { Badge, Button, Chip, Field, Input, Modal, Textarea, useToast } from "@/components/ui";
 import { CATEGORIES, categoryEmoji, QUICK_ACTIVITIES, type CategoryKey } from "@/lib/categories";
 import { api, fetcher, useMe } from "@/lib/client";
+import type { HangoutModule } from "@/lib/modules";
 import { dateRange, formatDate } from "@/lib/time";
 import { formatPrice, type BoardGameDTO, type EventDTO, type HangoutDTO, type LibraryItemDTO, type OptionDTO, type UnfurlResult } from "@/lib/types";
 import { formatPlayers } from "@/app/me/board-games-section";
@@ -525,7 +526,13 @@ const EMPTY = {
   imageUrl: "",
 };
 
-export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
+export function AddLinkModal({
+  open,
+  onClose,
+  data,
+  actions,
+  defaultModule = "activities",
+}: ModalProps & { defaultModule?: HangoutModule }) {
   const toast = useToast();
   const [form, setForm] = useState(EMPTY);
   const [fetching, setFetching] = useState(false);
@@ -533,14 +540,55 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
   const set = (k: keyof typeof EMPTY, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const days = dateRange(data.hangout.startDate, data.hangout.endDate);
 
+  const copy =
+    defaultModule === "dining"
+      ? {
+          modalTitle: "Add a restaurant link or spot",
+          linkHint: "Google Maps link, restaurant website, Yelp, Resy, or Instagram… paste a URL and we'll pull what we can.",
+          linkPlaceholder: "https://maps.app.goo.gl/… or restaurant website",
+          titleLabel: "Restaurant name",
+          titlePlaceholder: "Pineapple King Bakery, Nopa, Tartine…",
+          whereLabel: "Neighborhood or address (optional)",
+          wherePlaceholder: "Inner Sunset, 1915 Irving St",
+          pricePlaceholder: "$, $$, $$$, or ~$35/person",
+          notesPlaceholder: "Cuisine, must-order dishes, reservation notes…",
+          defaultEmoji: "🍽️",
+        }
+      : defaultModule === "movies"
+        ? {
+            modalTitle: "Add a movie link or screening",
+            linkHint: "Regal, AMC, Cinemark, Alamo Drafthouse, Roxie, or Letterboxd… paste a URL and we'll pull what we can.",
+            linkPlaceholder: "https://www.regmovies.com/movies/… or amctheatres.com/…",
+            titleLabel: "Movie title",
+            titlePlaceholder: "The Hunger Games: Sunrise on the Reaping",
+            whereLabel: "Theater (optional)",
+            wherePlaceholder: "AMC Metreon 16, Regal Stonestown, Roxie…",
+            pricePlaceholder: "$18, IMAX $24, AMC A-List…",
+            notesPlaceholder: "Format (IMAX, 35mm), showtime notes, trailer vibe…",
+            defaultEmoji: "🎬",
+          }
+        : {
+            modalTitle: "Add a link or idea",
+            linkHint: "Instagram post, Eventbrite, Partiful, a venue… paste a URL and we'll pull what we can.",
+            linkPlaceholder: "https://instagram.com/p/…",
+            titleLabel: "What is it?",
+            titlePlaceholder: "Taco popup at Dolores",
+            whereLabel: "Where (optional)",
+            wherePlaceholder: "Dolores Park, 19th & Dolores",
+            pricePlaceholder: "Free, $15, $20–40…",
+            notesPlaceholder: "Anything friends should know…",
+            defaultEmoji: "",
+          };
+
   const unfurl = async (targetUrl?: string) => {
     const raw = (targetUrl ?? form.url).trim();
     if (!raw) return;
     setFetching(true);
     setNote(null);
     try {
-      const r = await api<Partial<UnfurlResult> & { error?: string }>("POST", "/api/unfurl", { url: raw });
+      const r = await api<Partial<UnfurlResult> & { error?: string; note?: string }>("POST", "/api/unfurl", { url: raw });
       if (r.error) setNote(r.error);
+      else if (r.note) setNote(r.note);
       setForm((f) => ({
         ...f,
         title: r.title ?? f.title,
@@ -552,7 +600,7 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
         endTime: r.endTime ?? f.endTime,
         priceText: r.priceText ?? f.priceText,
       }));
-      if (!r.error && !r.title) setNote("Couldn't find a title on that page—fill in the details below.");
+      if (!r.error && !r.note && !r.title) setNote("Couldn't find a title on that page—fill in the details below.");
     } catch (err) {
       setNote((err as Error).message);
     } finally {
@@ -562,10 +610,20 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
 
   const save = () => {
     const free = /^free$/i.test(form.priceText.trim());
+    const fallbackEmoji = copy.defaultEmoji || (form.url ? "🔗" : "💡");
+    const optType =
+      defaultModule === "dining"
+        ? "restaurant"
+        : defaultModule === "movies"
+          ? "movie"
+          : form.url
+            ? "link"
+            : "custom";
     actions.addOption({
-      type: form.url ? "link" : "custom",
+      type: optType,
+      module: defaultModule,
       title: form.title.trim(),
-      emoji: form.emoji.trim() || (form.url ? "🔗" : "💡"),
+      emoji: form.emoji.trim() || fallbackEmoji,
       description: form.description.trim() || null,
       url: form.url.trim() || null,
       imageUrl: form.imageUrl.trim() || null,
@@ -586,7 +644,7 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
     <Modal
       open={open}
       onClose={onClose}
-      title="Add a link or idea"
+      title={copy.modalTitle}
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -595,7 +653,7 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
       }
     >
       <div className="space-y-4">
-        <Field label="Link (optional)" hint="Instagram post, Eventbrite, Partiful, a restaurant… paste a URL and we'll pull what we can.">
+        <Field label="Link (optional)" hint={copy.linkHint}>
           <div className="flex gap-2">
             <Input
               value={form.url}
@@ -608,7 +666,7 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
                   void unfurl(pasted);
                 }
               }}
-              placeholder="https://instagram.com/p/…"
+              placeholder={copy.linkPlaceholder}
               inputMode="url"
             />
             <Button variant="secondary" onClick={() => unfurl()} loading={fetching} disabled={!form.url.trim()} className="h-11 shrink-0">
@@ -630,14 +688,14 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
         <div className="flex gap-2">
           <div>
             <span className="mb-1.5 block text-sm font-medium text-ink-700">Emoji</span>
-            <EmojiPicker value={form.emoji} onChange={(e) => set("emoji", e)} fallback={form.url ? "🔗" : "💡"} />
+            <EmojiPicker value={form.emoji} onChange={(e) => set("emoji", e)} fallback={copy.defaultEmoji || (form.url ? "🔗" : "💡")} />
           </div>
-          <Field label="What is it?" className="flex-1">
-            <Input value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="Taco popup at Dolores" maxLength={140} />
+          <Field label={copy.titleLabel} className="flex-1">
+            <Input value={form.title} onChange={(e) => set("title", e.target.value)} placeholder={copy.titlePlaceholder} maxLength={140} />
           </Field>
         </div>
-        <Field label="Where (optional)">
-          <Input value={form.location} onChange={(e) => set("location", e.target.value)} placeholder="Dolores Park, 19th & Dolores" maxLength={200} />
+        <Field label={copy.whereLabel}>
+          <Input value={form.location} onChange={(e) => set("location", e.target.value)} placeholder={copy.wherePlaceholder} maxLength={200} />
         </Field>
         <div>
           <span className="mb-1.5 block text-sm font-medium text-ink-700">When (optional)</span>
@@ -666,10 +724,10 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
           )}
         </div>
         <Field label="Price (optional)">
-          <Input value={form.priceText} onChange={(e) => set("priceText", e.target.value)} placeholder="Free, $15, $20–40…" maxLength={60} />
+          <Input value={form.priceText} onChange={(e) => set("priceText", e.target.value)} placeholder={copy.pricePlaceholder} maxLength={60} />
         </Field>
         <Field label="Notes (optional)">
-          <Textarea value={form.description} onChange={(e) => set("description", e.target.value)} maxLength={1000} />
+          <Textarea value={form.description} onChange={(e) => set("description", e.target.value)} placeholder={copy.notesPlaceholder} maxLength={1000} />
         </Field>
       </div>
     </Modal>

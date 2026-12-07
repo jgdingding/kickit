@@ -12,11 +12,12 @@ import { Avatar, Badge, Button, Card, Chip, Field, Input, Modal, useToast } from
 import { APP_NAME } from "@/lib/brand";
 import { QUICK_ACTIVITIES } from "@/lib/categories";
 import { api, useMe } from "@/lib/client";
-import type { BoardGameDTO, LibraryItemDTO, MeDTO, MeUserDTO } from "@/lib/types";
+import type { BoardGameDTO, LibraryItemDTO, MeDTO, MeUserDTO, UserRestaurantDTO } from "@/lib/types";
 import { BoardGamesSection } from "./board-games-section";
+import { RestaurantsSection } from "./restaurants-section";
 
 export function MeClient() {
-  const { user, library, boardGames, googleEnabled, bggApiEnabled, isLoading, mutate } = useMe();
+  const { user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, isLoading, mutate } = useMe();
   const params = useSearchParams();
   const toast = useToast();
 
@@ -66,6 +67,7 @@ export function MeClient() {
       user={user}
       library={library}
       boardGames={boardGames}
+      restaurants={restaurants}
       googleEnabled={googleEnabled}
       bggApiEnabled={bggApiEnabled}
       mutate={mutate}
@@ -80,6 +82,7 @@ function Profile({
   user,
   library,
   boardGames,
+  restaurants,
   googleEnabled,
   bggApiEnabled,
   mutate,
@@ -90,6 +93,7 @@ function Profile({
   user: MeUserDTO;
   library: LibraryItemDTO[];
   boardGames: BoardGameDTO[];
+  restaurants: UserRestaurantDTO[];
   googleEnabled: boolean;
   bggApiEnabled: boolean;
   mutate: KeyedMutator<MeDTO>;
@@ -101,6 +105,7 @@ function Profile({
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [name, setName] = useState(user.name);
   const [gamesExpanded, setGamesExpanded] = useState(boardGames.length > 0);
+  const [restaurantsExpanded, setRestaurantsExpanded] = useState(restaurants.length > 0);
   const shelfRef = useRef<HTMLDivElement>(null);
 
   // Next.js Cache Components keeps pages mounted via <Activity> when navigating away;
@@ -115,6 +120,7 @@ function Profile({
   // Maps temporary optimistic IDs -> promises resolving to real DB IDs (so rapid add-then-remove never races).
   const pendingActivityIds = useRef(new Map<string, Promise<string | null>>());
   const pendingGameIds = useRef(new Map<string, Promise<string | null>>());
+  const pendingRestaurantIds = useRef(new Map<string, Promise<string | null>>());
   const tmpSeq = useRef(0);
 
   const byTitle = new Map(library.map((l) => [l.title.toLowerCase(), l]));
@@ -282,6 +288,76 @@ function Profile({
     void run();
   };
 
+  const addRestaurant = (r: {
+    name: string;
+    cuisine?: string | null;
+    neighborhood?: string | null;
+    priceTier?: "$" | "$$" | "$$$" | "$$$$" | null;
+    rating?: number | null;
+    listType: "been" | "want_to_try";
+  }) => {
+    const tempId = `tmpr_${++tmpSeq.current}`;
+    const optimistic: UserRestaurantDTO = {
+      id: tempId,
+      name: r.name,
+      cuisine: r.cuisine ?? null,
+      neighborhood: r.neighborhood ?? null,
+      city: null,
+      address: null,
+      priceTier: r.priceTier ?? null,
+      rating: r.rating ?? null,
+      listType: r.listType,
+      notes: null,
+      url: null,
+      placeId: null,
+      lat: null,
+      lng: null,
+      source: "manual",
+    };
+    mutate((cur) => (cur ? { ...cur, restaurants: [optimistic, ...cur.restaurants] } : cur), { revalidate: false });
+    const req = api<{ restaurant: UserRestaurantDTO }>("POST", "/api/me/restaurants", r)
+      .then(({ restaurant: saved }) => {
+        mutate(
+          (cur) =>
+            cur ? { ...cur, restaurants: cur.restaurants.map((x) => (x.id === tempId ? saved : x)) } : cur,
+          { revalidate: false },
+        );
+        return saved.id;
+      })
+      .catch((err: Error) => {
+        mutate((cur) => (cur ? { ...cur, restaurants: cur.restaurants.filter((x) => x.id !== tempId) } : cur), {
+          revalidate: false,
+        });
+        toast(err.message || "Couldn't save restaurant", "error");
+        return null;
+      })
+      .finally(() => {
+        pendingRestaurantIds.current.delete(tempId);
+      });
+    pendingRestaurantIds.current.set(tempId, req);
+  };
+
+  const removeRestaurant = (id: string) => {
+    const prev = restaurants.find((r) => r.id === id);
+    mutate((cur) => (cur ? { ...cur, restaurants: cur.restaurants.filter((r) => r.id !== id) } : cur), {
+      revalidate: false,
+    });
+    const run = async () => {
+      const pending = pendingRestaurantIds.current.get(id);
+      const realId = pending ? await pending : id;
+      if (!realId) return;
+      try {
+        await api("DELETE", `/api/me/restaurants/${realId}`);
+      } catch (err) {
+        if (prev) {
+          mutate((cur) => (cur ? { ...cur, restaurants: [prev, ...cur.restaurants] } : cur), { revalidate: false });
+        }
+        toast((err as Error).message || "Couldn't remove restaurant", "error");
+      }
+    };
+    void run();
+  };
+
   const saveAvatar = (nextUrl: string | null) => {
     const prevUrl = user.avatarUrl;
     setEditingAvatar(false);
@@ -437,6 +513,18 @@ function Profile({
           onToggleExpand={() => setGamesExpanded((e) => !e)}
         />
       </div>
+
+      {/* Dining & Beli sub-table */}
+      <RestaurantsSection
+        restaurants={restaurants}
+        onAddManual={addRestaurant}
+        onRemove={removeRestaurant}
+        onImported={(list) => {
+          mutate((cur) => (cur ? { ...cur, restaurants: list } : cur), { revalidate: false });
+        }}
+        expanded={restaurantsExpanded}
+        onToggleExpand={() => setRestaurantsExpanded((e) => !e)}
+      />
 
       {/* Quick picks */}
       <Card className="mt-6 p-5">
