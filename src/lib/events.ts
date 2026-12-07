@@ -1,7 +1,7 @@
-import { and, asc, eq, gte, ilike, lt, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, ilike, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { getDb, schema } from "@/db";
-import { categorize } from "@/lib/categories";
+import { categorizeEvent } from "@/lib/categories";
 import { approximateCoords, deriveLocation } from "@/lib/geo";
 import type { ScrapedEvent } from "@/lib/scrapers/types";
 import { addDays, todayLA } from "@/lib/time";
@@ -29,7 +29,13 @@ export async function queryEvents(f: EventFilters): Promise<EventDTO[]> {
   if (f.free) where.push(or(eq(events.isFree, true), eq(events.priceMin, 0))!);
   if (f.maxPrice != null)
     where.push(or(eq(events.isFree, true), lte(events.priceMin, f.maxPrice))!);
-  if (f.category) where.push(eq(events.category, f.category));
+  if (f.category) {
+    where.push(eq(events.category, f.category));
+    // Nightlife means evening/late-night (5 PM – 4:59 AM), never morning/daytime events.
+    if (f.category === "nightlife") {
+      where.push(or(isNull(events.startTime), gte(events.startTime, "17:00"), lt(events.startTime, "05:00"))!);
+    }
+  }
   if (f.area) where.push(eq(events.area, f.area));
   if (f.neighborhood) where.push(eq(events.neighborhood, f.neighborhood));
   if (f.q) {
@@ -152,7 +158,7 @@ export async function upsertEvents(list: ScrapedEvent[]): Promise<number> {
       priceMax: e.priceMax ?? null,
       priceText: e.priceText ?? null,
       isFree: e.isFree ?? (e.priceMin === 0 ? true : null),
-      category: e.category ?? categorize(e.title, e.tags?.join(" "), e.description?.slice(0, 300)),
+      category: e.category ?? categorizeEvent([e.title, e.tags?.join(" "), e.description?.slice(0, 300)], { startTime: e.startTime }),
       tags: e.tags ?? [],
       scrapedAt: new Date(),
     });

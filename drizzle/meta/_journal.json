@@ -22,6 +22,13 @@
       "when": 1796605708230,
       "tag": "0002_oauth_bgg_map",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796612739542,
+      "tag": "0003_avatar_custom",
+      "breakpoints": true
     }
   ]
 }

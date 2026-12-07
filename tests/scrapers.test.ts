@@ -7,7 +7,7 @@ import { parseFuncheapDay } from "@/lib/scrapers/funcheap";
 import { parseSfStationDay } from "@/lib/scrapers/sfstation";
 import { parseLooseTime } from "@/lib/scrapers/util";
 import { deriveLocation } from "@/lib/geo";
-import { categorize } from "@/lib/categories";
+import { categorize, categorizeEvent } from "@/lib/categories";
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, "fixtures", name), "utf8");
 
@@ -76,5 +76,11 @@ describe("helpers", () => {
     expect(categorize("Stand-up comedy night")).toBe("comedy");
     expect(categorize("Holiday Night Market")).toBe("markets");
     expect(categorize("John Summit: CTRL ESCAPE Arena Tour", "Dance/Electronic")).toBe("music");
+    // Daytime events & non-nightlife "clubs" should never be tagged nightlife.
+    expect(categorizeEvent(["Saucony Demo Run", "Sunday Run Club"], { startTime: "09:15" })).toBe("sports");
+    expect(categorizeEvent(["Weekend Drag Brunch"], { startTime: "11:00" })).toBe("food");
+    expect(categorizeEvent(["Castro Art Mart", "Live Music and Drag Performances"], { startTime: "11:00" })).toBe("music");
+    expect(categorizeEvent(["SF Techno Nightclub & DJ Set"], { startTime: "21:30" })).toBe("nightlife");
+    expect(categorizeEvent(["Late-night Afterparty"], { startTime: "01:00" })).toBe("nightlife");
   });
 });

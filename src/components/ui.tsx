@@ -204,7 +204,7 @@ export function Avatar({
   className?: string;
   ring?: boolean;
 }) {
-  const [imgErr, setImgErr] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -226,13 +226,13 @@ export function Avatar({
       )}
     >
       {initials || "?"}
-      {src && !imgErr && (
+      {src && failedSrc !== src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={src}
           alt={name}
           referrerPolicy="no-referrer"
-          onError={() => setImgErr(true)}
+          onError={() => setFailedSrc(src)}
           className="absolute inset-0 size-full object-cover"
         />
       )}

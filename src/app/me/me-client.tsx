@@ -1,14 +1,14 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowLeftRight, Check, Link2, LogOut, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Camera, Check, Link2, LogOut, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyedMutator } from "swr";
 import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Avatar, Badge, Button, Card, Chip, Input, useToast } from "@/components/ui";
+import { Avatar, Badge, Button, Card, Chip, Field, Input, Modal, useToast } from "@/components/ui";
 import { APP_NAME } from "@/lib/brand";
 import { QUICK_ACTIVITIES } from "@/lib/categories";
 import { api, useMe } from "@/lib/client";
@@ -98,12 +98,22 @@ function Profile({
   oauthStatus: string | null;
 }) {
   const [editingName, setEditingName] = useState(false);
+  const [editingAvatar, setEditingAvatar] = useState(false);
   const [name, setName] = useState(user.name);
   const [title, setTitle] = useState("");
   const [emoji, setEmoji] = useState("");
   const [kind, setKind] = useState<"own" | "love">("own");
   const [gamesExpanded, setGamesExpanded] = useState(boardGames.length > 0);
   const shelfRef = useRef<HTMLDivElement>(null);
+
+  // Next.js Cache Components keeps pages mounted via <Activity> when navigating away;
+  // reset transient edit states on hide so returning to /me starts clean.
+  useLayoutEffect(() => {
+    return () => {
+      setEditingName(false);
+      setEditingAvatar(false);
+    };
+  }, []);
 
   // Maps temporary optimistic IDs -> promises resolving to real DB IDs (so rapid add-then-remove never races).
   const pendingActivityIds = useRef(new Map<string, Promise<string | null>>());
@@ -275,6 +285,18 @@ function Profile({
     void run();
   };
 
+  const saveAvatar = (nextUrl: string | null) => {
+    const prevUrl = user.avatarUrl;
+    setEditingAvatar(false);
+    mutate((cur) => (cur?.user ? { ...cur, user: { ...cur.user, avatarUrl: nextUrl } } : cur), { revalidate: false });
+    void api("PATCH", "/api/me", { avatarUrl: nextUrl })
+      .then(() => toast(nextUrl ? "Profile photo updated" : "Profile photo removed"))
+      .catch((err: Error) => {
+        mutate((cur) => (cur?.user ? { ...cur, user: { ...cur.user, avatarUrl: prevUrl } } : cur), { revalidate: false });
+        toast(err.message || "Couldn't update photo", "error");
+      });
+  };
+
   const openShelf = () => {
     setGamesExpanded(true);
     setTimeout(() => shelfRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
@@ -305,10 +327,21 @@ function Profile({
 
       {/* Identity */}
       <div className="flex items-center gap-4">
-        <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="lg" />
+        <button
+          type="button"
+          onClick={() => setEditingAvatar(true)}
+          className="group relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2"
+          title="Change profile photo"
+          aria-label="Change profile photo"
+        >
+          <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="lg" />
+          <span className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full bg-white text-ink-700 shadow-sm ring-1 ring-ink-200 transition group-hover:bg-ink-900 group-hover:text-white">
+            <Camera className="size-3.5" />
+          </span>
+        </button>
         {editingName ? (
           <form
-            className="flex flex-1 gap-2"
+            className="flex flex-1 flex-wrap items-center gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
               const nextName = name.trim();
@@ -324,9 +357,19 @@ function Profile({
               }
             }}
           >
-            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={40} className="max-w-xs" />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setEditingName(false)}
+              autoFocus
+              maxLength={40}
+              className="max-w-xs"
+            />
             <Button type="submit" size="md" className="h-11">
               <Check className="size-4" /> Save
+            </Button>
+            <Button type="button" variant="ghost" size="md" className="h-11 px-3" onClick={() => setEditingName(false)} aria-label="Cancel">
+              <X className="size-4" />
             </Button>
           </form>
         ) : (
@@ -487,7 +530,149 @@ function Profile({
           </Button>
         </div>
       </Card>
+      <AvatarModal
+        open={editingAvatar}
+        onClose={() => setEditingAvatar(false)}
+        user={user}
+        onSave={saveAvatar}
+      />
     </div>
+  );
+}
+
+/** Center-crops an uploaded image file to a 160x160 JPEG data URL (~8-15 KB). */
+async function fileToAvatarDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const size = 160;
+  const side = Math.min(bitmap.width, bitmap.height);
+  const sx = (bitmap.width - side) / 2;
+  const sy = (bitmap.height - side) / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unavailable");
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+function AvatarModal({
+  open,
+  onClose,
+  user,
+  onSave,
+}: {
+  open: boolean;
+  onClose: () => void;
+  user: MeUserDTO;
+  onSave: (url: string | null) => void;
+}) {
+  const [urlInput, setUrlInput] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const shownSrc = preview !== null ? preview : urlInput.trim() || user.avatarUrl;
+  const hasChange = preview !== null || Boolean(urlInput.trim());
+
+  const close = () => {
+    setUrlInput("");
+    setPreview(null);
+    setError(null);
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title="Profile photo"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          {user.avatarUrl ? (
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                onSave(null);
+                close();
+              }}
+            >
+              <Trash2 className="size-4" /> Remove photo
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button type="button" variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={!hasChange}
+              onClick={() => {
+                const next = preview ?? urlInput.trim();
+                if (!next) return;
+                if (!/^https?:\/\//i.test(next) && !/^data:image\//i.test(next)) {
+                  setError("Paste an https:// image URL or upload a file.");
+                  return;
+                }
+                onSave(next);
+                close();
+              }}
+            >
+              Save photo
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex items-center gap-4">
+          <Avatar name={user.name} seed={user.id} src={shownSrc} size="lg" className="size-16 text-lg" />
+          <div className="flex-1">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setError(null);
+                try {
+                  const dataUrl = await fileToAvatarDataUrl(file);
+                  setPreview(dataUrl);
+                  setUrlInput("");
+                } catch {
+                  setError("Couldn't read that image file. Try a JPG or PNG.");
+                }
+              }}
+            />
+            <Button type="button" variant="secondary" onClick={() => fileRef.current?.click()}>
+              <Upload className="size-4" /> Upload image
+            </Button>
+            <p className="mt-1 text-xs text-ink-500">Automatically cropped to a square.</p>
+          </div>
+        </div>
+
+        <Field label="Or paste an image URL">
+          <Input
+            value={urlInput}
+            onChange={(e) => {
+              setUrlInput(e.target.value);
+              setPreview(null);
+              setError(null);
+            }}
+            placeholder="https://…"
+            inputMode="url"
+          />
+        </Field>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </div>
+    </Modal>
   );
 }
 

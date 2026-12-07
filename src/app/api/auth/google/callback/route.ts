@@ -89,7 +89,7 @@ export async function GET(req: Request) {
 
     const db = await getDb();
     const [existingGoogle] = await db
-      .select({ id: schema.users.id })
+      .select({ id: schema.users.id, avatarCustom: schema.users.avatarCustom })
       .from(schema.users)
       .where(eq(schema.users.googleSub, info.sub))
       .limit(1);
@@ -99,24 +99,26 @@ export async function GET(req: Request) {
 
     if (existingGoogle) {
       userId = existingGoogle.id;
-      await db
-        .update(schema.users)
-        .set({ email: info.email ?? null, avatarUrl: info.picture ?? null })
-        .where(eq(schema.users.id, userId));
+      const update: Partial<typeof schema.users.$inferInsert> = { email: info.email ?? null };
+      if (!existingGoogle.avatarCustom) update.avatarUrl = info.picture ?? null;
+      await db.update(schema.users).set(update).where(eq(schema.users.id, userId));
       await createSessionForUser(userId);
     } else {
       // Link & upgrade: if this browser already has a guest profile, attach Google to it.
       const guest = await getCurrentUser();
       if (guest && !guest.hasGoogle) {
         userId = guest.id;
-        await db
-          .update(schema.users)
-          .set({
-            googleSub: info.sub,
-            email: info.email ?? null,
-            avatarUrl: info.picture ?? null,
-          })
-          .where(eq(schema.users.id, userId));
+        const [guestRow] = await db
+          .select({ avatarCustom: schema.users.avatarCustom })
+          .from(schema.users)
+          .where(eq(schema.users.id, userId))
+          .limit(1);
+        const update: Partial<typeof schema.users.$inferInsert> = {
+          googleSub: info.sub,
+          email: info.email ?? null,
+        };
+        if (!guestRow?.avatarCustom) update.avatarUrl = info.picture ?? null;
+        await db.update(schema.users).set(update).where(eq(schema.users.id, userId));
         status = "linked";
       } else {
         const displayName = (info.given_name || info.name || info.email?.split("@")[0] || "Friend").trim().slice(0, 40);

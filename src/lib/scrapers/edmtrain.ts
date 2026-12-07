@@ -1,3 +1,4 @@
+import { isDaytime } from "@/lib/categories";
 import type { ScrapedEvent, Scraper } from "./types";
 import { fetchJson } from "./util";
 
@@ -35,7 +36,7 @@ export function mapEdmtrain(list: EDMEvent[]): ScrapedEvent[] {
       date: e.date,
       startTime: e.startTime?.slice(0, 5) ?? null,
       endTime: e.endTime?.slice(0, 5) ?? null,
-      category: "nightlife",
+      category: isDaytime(e.startTime?.slice(0, 5)) ? "music" : "nightlife",
       tags: [e.festivalInd ? "festival" : "edm"],
     } satisfies ScrapedEvent;
   });

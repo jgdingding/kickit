@@ -24,6 +24,8 @@ export const users = pgTable("users", {
   googleSub: text("google_sub").unique(),
   email: text("email"),
   avatarUrl: text("avatar_url"),
+  /** True once the user edits or clears their avatar so Google sign-in won't overwrite it. */
+  avatarCustom: boolean("avatar_custom").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
