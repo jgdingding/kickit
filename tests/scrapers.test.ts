@@ -5,8 +5,8 @@ import { parseDoTheBayDay } from "@/lib/scrapers/dothebay";
 import { parseEventbrite } from "@/lib/scrapers/eventbrite";
 import { parseFuncheapDay } from "@/lib/scrapers/funcheap";
 import { parseSfStationDay } from "@/lib/scrapers/sfstation";
-import { parseLooseTime } from "@/lib/scrapers/util";
-import { deriveLocation } from "@/lib/geo";
+import { parseLooseTime, toNumber } from "@/lib/scrapers/util";
+import { deriveLocation, sanitizeBayAreaCoords } from "@/lib/geo";
 import { categorize, categorizeEvent } from "@/lib/categories";
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, "fixtures", name), "utf8");
@@ -32,6 +32,7 @@ describe("scrapers (against saved pages)", () => {
     expect(e.startTime).toBe("21:30");
     expect(e.venue).toBe("OASIS");
     expect(e.lat).toBeCloseTo(37.77, 1);
+    expect(e.lng).toBeCloseTo(-122.41, 1);
   });
 
   it("dothebay: parses microdata cards", () => {
@@ -62,6 +63,11 @@ describe("helpers", () => {
     expect(parseLooseTime("12am")).toBe("00:00");
     expect(parseLooseTime("noon-4")).toBe("12:00");
     expect(parseLooseTime("all day")).toBeNull();
+    // Negative longitudes must keep their minus sign!
+    expect(toNumber("-122.4144444")).toBeCloseTo(-122.4144, 4);
+    expect(toNumber("$29.50")).toBe(29.5);
+    expect(sanitizeBayAreaCoords(37.8591, 122.4853)).toEqual({ lat: 37.8591, lng: -122.4853 });
+    expect(sanitizeBayAreaCoords(35.6762, 139.6503)).toBeNull();
   });
 
   it("deriveLocation", () => {

@@ -1,10 +1,10 @@
 "use client";
 
-import clsx from "clsx";
 import { ArrowLeftRight, Camera, Check, Link2, LogOut, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyedMutator } from "swr";
+import { EmojiPicker } from "@/components/emoji-picker";
 import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
@@ -100,9 +100,6 @@ function Profile({
   const [editingName, setEditingName] = useState(false);
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [name, setName] = useState(user.name);
-  const [title, setTitle] = useState("");
-  const [emoji, setEmoji] = useState("");
-  const [kind, setKind] = useState<"own" | "love">("own");
   const [gamesExpanded, setGamesExpanded] = useState(boardGames.length > 0);
   const shelfRef = useRef<HTMLDivElement>(null);
 
@@ -396,65 +393,16 @@ function Profile({
         )}
       </div>
 
-      {/* Quick picks */}
-      <Card className="mt-8 p-5">
-        <h2 className="font-semibold">Quick add</h2>
-        <p className="text-sm text-ink-500">Tap to add or remove. 🎒 means gear you own, ❤️ means things you love doing.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {QUICK_ACTIVITIES.map((q) => {
-            const existing = byTitle.get(q.title.toLowerCase());
-            return (
-              <Chip key={q.title} active={!!existing} onClick={() => (existing ? remove(existing.id) : add(q))}>
-                <span>{q.emoji}</span>
-                {q.title}
-                <span className="text-xs opacity-60">{q.kind === "own" ? "🎒" : "❤️"}</span>
-              </Chip>
-            );
-          })}
-        </div>
-
-        <form
-          className="mt-5 flex flex-col gap-2 border-t border-ink-100 pt-5 sm:flex-row sm:items-center"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            add({ title: title.trim(), emoji: emoji.trim() || null, kind });
-            setTitle("");
-            setEmoji("");
-          }}
-        >
-          <div className="flex gap-2 sm:flex-1">
-            <Input value={emoji} onChange={(e) => setEmoji(e.target.value)} placeholder="🎯" maxLength={4} className="w-14! shrink-0 px-0! text-center" aria-label="Emoji" />
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add your own (e.g. Mahjong set)" maxLength={80} className="min-w-0 flex-1" />
-          </div>
-          <div className="flex gap-2">
-            <div className="flex rounded-full bg-ink-100 p-1">
-              {(["own", "love"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setKind(k)}
-                  className={clsx(
-                    "h-9 rounded-full px-3 text-sm font-medium transition",
-                    kind === k ? "bg-white text-ink-900 shadow-sm" : "text-ink-500",
-                  )}
-                >
-                  {k === "own" ? "🎒 I own it" : "❤️ I love it"}
-                </button>
-              ))}
-            </div>
-            <Button type="submit" disabled={!title.trim()} className="h-11">
-              <Plus className="size-4" /> Add
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      {/* Lists */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+      {/* Your lists — front and center, each with its own inline emoji + add bar */}
+      <div className="mt-8 grid gap-4 sm:grid-cols-2">
         <LibraryList
           title="🎒 Gear I own"
+          subtitle="Stuff you can bring along"
+          kind="own"
+          placeholder="Add gear (e.g. Mahjong set)"
+          defaultEmoji="🏓"
           items={own}
+          onAdd={add}
           onRemove={remove}
           onSwap={swap}
           boardGameCount={boardGames.length}
@@ -463,10 +411,15 @@ function Profile({
         />
         <LibraryList
           title="❤️ Things I love"
+          subtitle="What you're always down for"
+          kind="love"
+          placeholder="Add favorite (e.g. Dim sum)"
+          defaultEmoji="✨"
           items={love}
+          onAdd={add}
           onRemove={remove}
           onSwap={swap}
-          empty="Hikes, karaoke, brunch… what are you always down for?"
+          empty="Hikes, karaoke, brunch… add what you love doing."
         />
       </div>
 
@@ -484,6 +437,24 @@ function Profile({
           onToggleExpand={() => setGamesExpanded((e) => !e)}
         />
       </div>
+
+      {/* Quick picks */}
+      <Card className="mt-6 p-5">
+        <h2 className="font-semibold">✨ Quick add ideas</h2>
+        <p className="text-sm text-ink-500">Tap to toggle into your lists above. 🎒 goes to Gear I own, ❤️ goes to Things I love.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {QUICK_ACTIVITIES.map((q) => {
+            const existing = byTitle.get(q.title.toLowerCase());
+            return (
+              <Chip key={q.title} active={!!existing} onClick={() => (existing ? remove(existing.id) : add(q))}>
+                <span>{q.emoji}</span>
+                {q.title}
+                <span className="text-xs opacity-60">{q.kind === "own" ? "🎒" : "❤️"}</span>
+              </Chip>
+            );
+          })}
+        </div>
+      </Card>
 
       {/* Account & Devices */}
       <Card className="mt-6 p-5">
@@ -678,7 +649,12 @@ function AvatarModal({
 
 function LibraryList({
   title,
+  subtitle,
+  kind,
+  placeholder,
+  defaultEmoji,
   items,
+  onAdd,
   onRemove,
   onSwap,
   boardGameCount,
@@ -686,18 +662,56 @@ function LibraryList({
   empty,
 }: {
   title: string;
+  subtitle: string;
+  kind: "own" | "love";
+  placeholder: string;
+  defaultEmoji: string;
   items: LibraryItemDTO[];
+  onAdd: (item: { title: string; emoji?: string | null; kind: "own" | "love" }) => void;
   onRemove: (id: string) => void;
   onSwap: (item: LibraryItemDTO) => void;
   boardGameCount?: number;
   onOpenShelf?: () => void;
   empty: string;
 }) {
+  const [newTitle, setNewTitle] = useState("");
+  const [newEmoji, setNewEmoji] = useState(defaultEmoji);
+
   return (
-    <Card className="p-5">
-      <h2 className="font-semibold">{title}</h2>
+    <Card className="flex flex-col p-5">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="font-semibold">{title}</h2>
+        <span className="text-xs text-ink-400">{items.length}</span>
+      </div>
+      <p className="text-xs text-ink-500">{subtitle}</p>
+
+      {/* Inline add right inside the list so you see your new item appear immediately */}
+      <form
+        className="mt-3 flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = newTitle.trim();
+          if (!trimmed) return;
+          onAdd({ title: trimmed, emoji: newEmoji || defaultEmoji, kind });
+          setNewTitle("");
+          setNewEmoji(defaultEmoji);
+        }}
+      >
+        <EmojiPicker value={newEmoji} onChange={setNewEmoji} fallback={defaultEmoji} />
+        <Input
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          placeholder={placeholder}
+          maxLength={80}
+          className="min-w-0 flex-1 px-3 text-sm"
+        />
+        <Button type="submit" disabled={!newTitle.trim()} className="h-11 w-11 shrink-0 px-0" aria-label={`Add to ${title}`}>
+          <Plus className="size-4" />
+        </Button>
+      </form>
+
       {items.length === 0 ? (
-        <p className="mt-2 text-sm text-ink-500">{empty}</p>
+        <p className="mt-4 text-sm text-ink-500">{empty}</p>
       ) : (
         <ul className="mt-3 divide-y divide-ink-100">
           {items.map((i) => {
@@ -705,12 +719,12 @@ function LibraryList({
             return (
               <li key={i.id} className="group flex items-center gap-3 py-2">
                 <span className="flex size-9 items-center justify-center rounded-xl bg-ink-50 text-lg">{i.emoji || "✨"}</span>
-                <span className="flex-1 text-sm font-medium">{i.title}</span>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{i.title}</span>
                 {isBoardGames && (
                   <button
                     type="button"
                     onClick={onOpenShelf}
-                    className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-100"
+                    className="shrink-0 rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-100"
                   >
                     {boardGameCount ? `${boardGameCount} games` : "Add games"}
                   </button>

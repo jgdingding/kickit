@@ -53,7 +53,11 @@ export function cleanText(s: unknown, max = 2000): string | null {
 
 export function toNumber(v: unknown): number | null {
   if (v == null || v === "") return null;
-  const n = typeof v === "number" ? v : Number(String(v).replace(/[^0-9.]/g, ""));
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  // Preserve leading minus sign so western longitudes (-122.4) aren't flipped into China (+122.4)!
+  const match = /-?\d+(?:\.\d+)?/.exec(String(v).replace(/,/g, ""));
+  if (!match) return null;
+  const n = Number(match[0]);
   return Number.isFinite(n) ? n : null;
 }
 

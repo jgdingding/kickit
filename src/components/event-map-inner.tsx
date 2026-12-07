@@ -45,7 +45,11 @@ export default function EventMapInner({ events, onAdd, addedIds, className }: Ev
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const mappable = useMemo(
-    () => events.filter((e): e is EventDTO & { lat: number; lng: number } => e.lat != null && e.lng != null),
+    () =>
+      events.filter(
+        (e): e is EventDTO & { lat: number; lng: number } =>
+          e.lat != null && e.lng != null && e.lat >= 36.8 && e.lat <= 38.9 && e.lng >= -123.5 && e.lng <= -121.0,
+      ),
     [events],
   );
   const unmappedCount = events.length - mappable.length;

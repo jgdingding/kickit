@@ -2,7 +2,7 @@ import { and, asc, eq, gte, ilike, isNull, lt, lte, or, sql, type SQL } from "dr
 import { createHash } from "node:crypto";
 import { getDb, schema } from "@/db";
 import { categorizeEvent } from "@/lib/categories";
-import { approximateCoords, deriveLocation } from "@/lib/geo";
+import { approximateCoords, deriveLocation, sanitizeBayAreaCoords } from "@/lib/geo";
 import type { ScrapedEvent } from "@/lib/scrapers/types";
 import { addDays, todayLA } from "@/lib/time";
 import type { EventDTO } from "@/lib/types";
@@ -73,8 +73,9 @@ export async function queryEvents(f: EventFilters): Promise<EventDTO[]> {
     .limit(Math.min(f.limit ?? 300, 1000));
 
   const enriched: EventDTO[] = rows.map((r) => {
-    if (r.lat != null && r.lng != null) {
-      return { ...r, lat: r.lat, lng: r.lng, coordsApproximate: false };
+    const exact = sanitizeBayAreaCoords(r.lat, r.lng);
+    if (exact) {
+      return { ...r, lat: exact.lat, lng: exact.lng, coordsApproximate: false };
     }
     const approx = approximateCoords(r.neighborhood, r.area, r.id);
     return { ...r, lat: approx?.lat ?? null, lng: approx?.lng ?? null, coordsApproximate: approx != null };
@@ -135,7 +136,8 @@ export async function upsertEvents(list: ScrapedEvent[]): Promise<number> {
     const key = `${e.source}|${e.sourceId}`;
     if (seen.has(key) || !e.title || !e.date) continue;
     seen.add(key);
-    const loc = deriveLocation({ lat: e.lat, lng: e.lng, address: e.address, city: e.city, venue: e.venue });
+    const coords = sanitizeBayAreaCoords(e.lat, e.lng);
+    const loc = deriveLocation({ lat: coords?.lat, lng: coords?.lng, address: e.address, city: e.city, venue: e.venue });
     rows.push({
       id: eventId(e.source, e.sourceId),
       source: e.source,
@@ -149,8 +151,8 @@ export async function upsertEvents(list: ScrapedEvent[]): Promise<number> {
       city: loc.city ?? e.city ?? null,
       neighborhood: loc.neighborhood,
       area: loc.area,
-      lat: e.lat ?? null,
-      lng: e.lng ?? null,
+      lat: coords?.lat ?? null,
+      lng: coords?.lng ?? null,
       date: e.date,
       startTime: e.startTime ?? null,
       endTime: e.endTime ?? null,

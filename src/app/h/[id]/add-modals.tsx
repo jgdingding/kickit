@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, Clock, LayoutGrid, Map as MapIcon, Search, User
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
+import { EmojiPicker } from "@/components/emoji-picker";
 import { EventCard } from "@/components/event-card";
 import { EventMap } from "@/components/event-map";
 import { Badge, Button, Chip, Field, Input, Modal, Textarea, useToast } from "@/components/ui";
@@ -537,9 +538,10 @@ export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
           </div>
         )}
         <div className="flex gap-2">
-          <Field label="Emoji" className="w-20">
-            <Input value={form.emoji} onChange={(e) => set("emoji", e.target.value)} placeholder="🌮" maxLength={4} className="text-center" />
-          </Field>
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-ink-700">Emoji</span>
+            <EmojiPicker value={form.emoji} onChange={(e) => set("emoji", e)} fallback={form.url ? "🔗" : "💡"} />
+          </div>
           <Field label="What is it?" className="flex-1">
             <Input value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="Taco popup at Dolores" maxLength={140} />
           </Field>

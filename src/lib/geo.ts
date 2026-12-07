@@ -186,6 +186,21 @@ function inSF(lat: number, lng: number) {
   return lat > 37.703 && lat < 37.835 && lng > -122.52 && lng < -122.355;
 }
 
+export function isBayAreaCoords(lat: number | null | undefined, lng: number | null | undefined): boolean {
+  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  return lat >= 36.8 && lat <= 38.9 && lng >= -123.5 && lng <= -121.0;
+}
+
+/** Fixes sign-flipped Bay Area longitudes (+122 -> -122) and drops out-of-region coordinates. */
+export function sanitizeBayAreaCoords(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): { lat: number; lng: number } | null {
+  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const fixedLng = lng > 121.0 && lng < 123.5 ? -lng : lng;
+  return isBayAreaCoords(lat, fixedLng) ? { lat, lng: fixedLng } : null;
+}
+
 export type DerivedLocation = { neighborhood: string | null; area: Area | null; city: string | null };
 
 export function deriveLocation(input: {
@@ -195,10 +210,11 @@ export function deriveLocation(input: {
   city?: string | null;
   venue?: string | null;
 }): DerivedLocation {
-  const { lat, lng } = input;
+  const coords = sanitizeBayAreaCoords(input.lat, input.lng);
   const text = `${input.address ?? ""} ${input.city ?? ""} ${input.venue ?? ""}`;
 
-  if (typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) {
+  if (coords) {
+    const { lat, lng } = coords;
     if (inSF(lat, lng)) {
       return { neighborhood: nearest(lat, lng, SF_NEIGHBORHOODS).name, area: "San Francisco", city: "San Francisco" };
     }
