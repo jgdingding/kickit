@@ -13,22 +13,18 @@ import { api, fetcher, useMe } from "@/lib/client";
 import { dateRange, formatDate } from "@/lib/time";
 import { formatPrice, type BoardGameDTO, type EventDTO, type HangoutDTO, type LibraryItemDTO, type UnfurlResult } from "@/lib/types";
 import { formatPlayers } from "@/app/me/board-games-section";
+import type { OptionActions } from "./what-tab";
 
-type ModalProps = { open: boolean; onClose: () => void; data: HangoutDTO; reload: () => void };
-
-async function addOption(hangoutId: string, body: Record<string, unknown>) {
-  return api<{ id: string; duplicate?: boolean }>("POST", `/api/hangouts/${hangoutId}/options`, body);
-}
+type ModalProps = { open: boolean; onClose: () => void; data: HangoutDTO; actions: OptionActions };
 
 // ---------------------------------------------------------------------------
 // From my library
 // ---------------------------------------------------------------------------
 
-export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
+export function AddLibraryModal({ open, onClose, data, actions }: ModalProps) {
   const { library, boardGames: myGames, mutate } = useMe();
   const toast = useToast();
   const existing = new Set(data.options.map((o) => o.title.toLowerCase()));
-  const [busy, setBusy] = useState<string | null>(null);
   const meId = data.me!.id;
   const friends = data.groupLibrary.filter((g) => g.userId !== meId);
   const gamesByUser = useMemo(() => {
@@ -39,7 +35,7 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
   }, [data.groupBoardGames, myGames, meId]);
   const groupSize = data.participants.length;
 
-  const add = async (
+  const add = (
     item: {
       title: string;
       emoji?: string | null;
@@ -51,29 +47,26 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
     },
     opts: { saveToLibrary?: boolean; ownerId?: string; ownerName?: string } = {},
   ) => {
-    setBusy(item.title);
-    try {
-      if (opts.saveToLibrary) {
-        await api("POST", "/api/me/activities", item);
-        mutate();
-      }
-      await addOption(data.hangout.id, {
-        type: "library",
-        title: item.title,
-        emoji: item.emoji ?? null,
-        description: item.description ?? null,
-        imageUrl: item.imageUrl ?? null,
-        url: item.url ?? null,
-        hasGear: item.kind === "own",
-        ownerId: opts.ownerId ?? null,
-      });
-      reload();
-      toast(`Added ${item.emoji ?? ""} ${item.title}${opts.ownerName ? ` (${opts.ownerName}'s)` : ""}`);
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setBusy(null);
+    if (opts.saveToLibrary) {
+      // Save to user's personal library in the background without blocking hangout add.
+      void api<{ item: LibraryItemDTO }>("POST", "/api/me/activities", item)
+        .then(({ item: saved }) => {
+          mutate((cur) => (cur ? { ...cur, library: [...cur.library, saved] } : cur), { revalidate: false });
+        })
+        .catch(() => {});
     }
+    actions.addOption({
+      type: "library",
+      title: item.title,
+      emoji: item.emoji ?? null,
+      description: item.description ?? null,
+      imageUrl: item.imageUrl ?? null,
+      url: item.url ?? null,
+      hasGear: item.kind === "own",
+      ownerId: opts.ownerId ?? null,
+      ownerName: opts.ownerName ?? null,
+    });
+    toast(`Added ${item.emoji ?? ""} ${item.title}${opts.ownerName ? ` (${opts.ownerName}'s)` : ""}`);
   };
 
   const addGame = (g: BoardGameDTO, ownerId?: string, ownerName?: string) => {
@@ -101,7 +94,7 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
     <Modal open={open} onClose={onClose} title="Add from the group's stuff">
       <h3 className="mb-2 text-sm font-semibold text-ink-700">Your stuff</h3>
       {library.length > 0 ? (
-        <LibraryGrid items={library} existing={existing} busy={busy} onAdd={(l) => add(l)} />
+        <LibraryGrid items={library} existing={existing} onAdd={(l) => add(l)} />
       ) : (
         <p className="rounded-xl bg-ink-50 p-4 text-sm text-ink-600">
           Your list is empty. Tap some ideas below (they&apos;ll be saved to <Link href="/me" className="font-medium text-brand-600">your stuff</Link> too).
@@ -110,7 +103,6 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
       <BoardGameDrawer
         games={gamesByUser.get(meId) ?? []}
         existing={existing}
-        busy={busy}
         groupSize={groupSize}
         onAdd={(g) => addGame(g)}
       />
@@ -121,7 +113,6 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
           <LibraryGrid
             items={f.items}
             existing={existing}
-            busy={busy}
             ownerName={f.name}
             onAdd={(l) => add(l, { ownerId: f.userId, ownerName: f.name })}
           />
@@ -129,7 +120,6 @@ export function AddLibraryModal({ open, onClose, data, reload }: ModalProps) {
             games={gamesByUser.get(f.userId) ?? []}
             ownerName={f.name}
             existing={existing}
-            busy={busy}
             groupSize={groupSize}
             onAdd={(g) => addGame(g, f.userId, f.name)}
           />
@@ -155,14 +145,12 @@ function BoardGameDrawer({
   games,
   ownerName,
   existing,
-  busy,
   groupSize,
   onAdd,
 }: {
   games: BoardGameDTO[];
   ownerName?: string;
   existing: Set<string>;
-  busy: string | null;
   groupSize: number;
   onAdd: (g: BoardGameDTO) => void;
 }) {
@@ -216,7 +204,7 @@ function BoardGameDrawer({
                   <button
                     key={g.id}
                     type="button"
-                    disabled={added || busy === g.title}
+                    disabled={added}
                     onClick={() => onAdd(g)}
                     className={clsx(
                       "flex items-center gap-2.5 rounded-lg p-2 text-left ring-1 transition",
@@ -260,13 +248,11 @@ function BoardGameDrawer({
 function LibraryGrid({
   items,
   existing,
-  busy,
   ownerName,
   onAdd,
 }: {
   items: LibraryItemDTO[];
   existing: Set<string>;
-  busy: string | null;
   ownerName?: string;
   onAdd: (item: LibraryItemDTO) => void;
 }) {
@@ -277,7 +263,7 @@ function LibraryGrid({
         return (
           <button
             key={l.id}
-            disabled={added || busy === l.title}
+            disabled={added}
             onClick={() => onAdd(l)}
             className={clsx(
               "flex items-center gap-3 rounded-xl p-3 text-left ring-1 transition",
@@ -303,7 +289,7 @@ function LibraryGrid({
 // From scraped events
 // ---------------------------------------------------------------------------
 
-export function AddEventsModal({ open, onClose, data, reload }: ModalProps) {
+export function AddEventsModal({ open, onClose, data, actions }: ModalProps) {
   const h = data.hangout;
   const toast = useToast();
   const { data: ev, isLoading } = useSWR<{ events: EventDTO[] }>(
@@ -334,28 +320,23 @@ export function AddEventsModal({ open, onClose, data, reload }: ModalProps) {
     return (Object.keys(CATEGORIES) as CategoryKey[]).filter((c) => present.has(c));
   }, [ev]);
 
-  const add = async (e: EventDTO) => {
-    try {
-      await addOption(h.id, {
-        type: "event",
-        title: e.title,
-        emoji: categoryEmoji(e.category),
-        description: e.description,
-        url: e.url,
-        imageUrl: e.imageUrl,
-        location: [e.venue, e.neighborhood ?? e.city].filter(Boolean).join(" · ") || e.address,
-        priceText: formatPrice(e),
-        isFree: e.isFree ?? (e.priceMin === 0 ? true : null),
-        date: e.date,
-        startTime: e.startTime,
-        endTime: e.endTime,
-        eventId: e.id,
-      });
-      reload();
-      toast("Added to the hangout");
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
+  const add = (e: EventDTO) => {
+    actions.addOption({
+      type: "event",
+      title: e.title,
+      emoji: categoryEmoji(e.category),
+      description: e.description,
+      url: e.url,
+      imageUrl: e.imageUrl,
+      location: [e.venue, e.neighborhood ?? e.city].filter(Boolean).join(" · ") || e.address,
+      priceText: formatPrice(e),
+      isFree: e.isFree ?? (e.priceMin === 0 ? true : null),
+      date: e.date,
+      startTime: e.startTime,
+      endTime: e.endTime,
+      eventId: e.id,
+    });
+    toast("Added to the hangout");
   };
 
   return (
@@ -453,11 +434,10 @@ const EMPTY = {
   imageUrl: "",
 };
 
-export function AddLinkModal({ open, onClose, data, reload }: ModalProps) {
+export function AddLinkModal({ open, onClose, data, actions }: ModalProps) {
   const toast = useToast();
   const [form, setForm] = useState(EMPTY);
   const [fetching, setFetching] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const set = (k: keyof typeof EMPTY, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const days = dateRange(data.hangout.startDate, data.hangout.endDate);
@@ -488,34 +468,26 @@ export function AddLinkModal({ open, onClose, data, reload }: ModalProps) {
     }
   };
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      const free = /^free$/i.test(form.priceText.trim());
-      await addOption(data.hangout.id, {
-        type: form.url ? "link" : "custom",
-        title: form.title.trim(),
-        emoji: form.emoji.trim() || (form.url ? "🔗" : "💡"),
-        description: form.description.trim() || null,
-        url: form.url.trim() || null,
-        imageUrl: form.imageUrl.trim() || null,
-        location: form.location.trim() || null,
-        priceText: free ? null : form.priceText.trim() || null,
-        isFree: free ? true : null,
-        date: form.date || null,
-        startTime: form.date ? form.startTime || null : null,
-        endTime: form.date ? form.endTime || null : null,
-      });
-      reload();
-      toast("Added to the hangout");
-      setForm(EMPTY);
-      setNote(null);
-      onClose();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setSaving(false);
-    }
+  const save = () => {
+    const free = /^free$/i.test(form.priceText.trim());
+    actions.addOption({
+      type: form.url ? "link" : "custom",
+      title: form.title.trim(),
+      emoji: form.emoji.trim() || (form.url ? "🔗" : "💡"),
+      description: form.description.trim() || null,
+      url: form.url.trim() || null,
+      imageUrl: form.imageUrl.trim() || null,
+      location: form.location.trim() || null,
+      priceText: free ? null : form.priceText.trim() || null,
+      isFree: free ? true : null,
+      date: form.date || null,
+      startTime: form.date ? form.startTime || null : null,
+      endTime: form.date ? form.endTime || null : null,
+    });
+    toast("Added to the hangout");
+    setForm(EMPTY);
+    setNote(null);
+    onClose();
   };
 
   return (
@@ -526,7 +498,7 @@ export function AddLinkModal({ open, onClose, data, reload }: ModalProps) {
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} loading={saving} disabled={!form.title.trim()}>Add to hangout</Button>
+          <Button onClick={save} disabled={!form.title.trim()}>Add to hangout</Button>
         </div>
       }
     >

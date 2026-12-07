@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
@@ -28,10 +28,10 @@ import { googleCalendarUrl } from "@/lib/calendar";
 import { api, fetcher } from "@/lib/client";
 import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
-import type { HangoutDTO } from "@/lib/types";
+import type { HangoutDTO, OptionDTO } from "@/lib/types";
 import { PlanTab } from "./plan-tab";
 import { LockModal } from "./lock-modal";
-import { WhatTab } from "./what-tab";
+import { WhatTab, type AddOptionInput, type OptionActions } from "./what-tab";
 import { WhenTab } from "./when-tab";
 
 type Tab = "when" | "what" | "plan";
@@ -39,14 +39,144 @@ type Tab = "when" | "what" | "plan";
 export function HangoutClient() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
+  const toast = useToast();
   const { mutate: globalMutate } = useSWRConfig();
+  const [inFlight, setInFlight] = useState(0);
+  const pendingOptionIds = useRef(new Map<string, Promise<string | null>>());
+  const tmpSeq = useRef(0);
+
   const { data, error, mutate, isLoading } = useSWR<HangoutDTO>(`/api/hangouts/${id}`, fetcher, {
-    refreshInterval: 5000,
-    revalidateOnFocus: true,
+    refreshInterval: inFlight > 0 ? 0 : 5000,
+    revalidateOnFocus: inFlight === 0,
   });
   const [tab, setTabState] = useState<Tab>((params.get("tab") as Tab) || "when");
   const [highlight, setHighlight] = useState<TimeWindow | null>(null);
   const created = params.get("created") === "1";
+
+  const optionActions: OptionActions = {
+    addOption: (input: AddOptionInput) => {
+      if (!data?.me) return;
+      const me = data.me;
+      if (input.eventId && data.options.some((o) => o.eventId === input.eventId)) return;
+
+      const tempId = `tmpopt_${++tmpSeq.current}`;
+      const ownerId = input.type === "library" ? (input.ownerId ?? me.id) : null;
+      const ownerName = input.type === "library" ? (input.ownerName ?? (ownerId === me.id ? me.name : null)) : null;
+      const optimistic: OptionDTO = {
+        id: tempId,
+        type: input.type,
+        title: input.title,
+        emoji: input.emoji ?? null,
+        description: input.description ?? null,
+        url: input.url ?? null,
+        imageUrl: input.imageUrl ?? null,
+        location: input.location ?? null,
+        priceText: input.priceText ?? null,
+        isFree: input.isFree ?? null,
+        date: input.date ?? null,
+        startTime: input.startTime ?? null,
+        endTime: input.endTime ?? null,
+        hasGear: Boolean(input.hasGear),
+        ownerId,
+        ownerName,
+        eventId: input.eventId ?? null,
+        addedBy: me.id,
+        addedByName: me.name,
+        votes: [{ userId: me.id, value: 2 }],
+      };
+
+      mutate((cur) => (cur ? { ...cur, options: [...cur.options, optimistic] } : cur), { revalidate: false });
+      setInFlight((n) => n + 1);
+
+      const { ownerName: _omit, ...body } = input;
+      void _omit;
+      const req = api<{ id: string; duplicate?: boolean }>("POST", `/api/hangouts/${id}/options`, body)
+        .then(({ id: realId, duplicate }) => {
+          mutate(
+            (cur) => {
+              if (!cur) return cur;
+              if (duplicate && cur.options.some((o) => o.id === realId)) {
+                return { ...cur, options: cur.options.filter((o) => o.id !== tempId) };
+              }
+              return { ...cur, options: cur.options.map((o) => (o.id === tempId ? { ...o, id: realId } : o)) };
+            },
+            { revalidate: false },
+          );
+          return realId;
+        })
+        .catch((err: Error) => {
+          mutate((cur) => (cur ? { ...cur, options: cur.options.filter((o) => o.id !== tempId) } : cur), { revalidate: false });
+          toast(err.message || "Couldn't add option", "error");
+          return null;
+        })
+        .finally(() => {
+          pendingOptionIds.current.delete(tempId);
+          setInFlight((n) => Math.max(0, n - 1));
+        });
+      pendingOptionIds.current.set(tempId, req);
+    },
+
+    removeOption: (option: OptionDTO) => {
+      mutate((cur) => (cur ? { ...cur, options: cur.options.filter((o) => o.id !== option.id) } : cur), { revalidate: false });
+      setInFlight((n) => n + 1);
+      const run = async () => {
+        try {
+          const pending = pendingOptionIds.current.get(option.id);
+          const realId = pending ? await pending : option.id;
+          if (!realId) return;
+          await api("DELETE", `/api/hangouts/${id}/options/${realId}`);
+        } catch (err) {
+          mutate((cur) => (cur ? { ...cur, options: [...cur.options, option] } : cur), { revalidate: false });
+          toast((err as Error).message || "Couldn't remove option", "error");
+        } finally {
+          setInFlight((n) => Math.max(0, n - 1));
+        }
+      };
+      void run();
+    },
+
+    voteOption: (optionId: string, nextValue: number) => {
+      if (!data?.me) return;
+      const userId = data.me.id;
+      const prevVote = data.options.find((o) => o.id === optionId)?.votes.find((v) => v.userId === userId)?.value ?? 0;
+
+      const applyVote = (targetId: string, val: number) => {
+        mutate(
+          (cur) =>
+            cur
+              ? {
+                  ...cur,
+                  options: cur.options.map((o) => {
+                    if (o.id !== targetId) return o;
+                    const rest = o.votes.filter((v) => v.userId !== userId);
+                    return { ...o, votes: val === 0 ? rest : [...rest, { userId, value: val }] };
+                  }),
+                }
+              : cur,
+          { revalidate: false },
+        );
+      };
+
+      applyVote(optionId, nextValue);
+      setInFlight((n) => n + 1);
+      const run = async () => {
+        let resolvedId = optionId;
+        try {
+          const pending = pendingOptionIds.current.get(optionId);
+          const realId = pending ? await pending : optionId;
+          if (!realId) return;
+          resolvedId = realId;
+          await api("PUT", `/api/hangouts/${id}/options/${realId}/vote`, { value: nextValue });
+        } catch (err) {
+          applyVote(resolvedId, prevVote);
+          toast((err as Error).message || "Couldn't save vote", "error");
+        } finally {
+          setInFlight((n) => Math.max(0, n - 1));
+        }
+      };
+      void run();
+    },
+  };
 
   const setTab = useCallback((t: Tab) => {
     setTabState(t);
@@ -144,7 +274,7 @@ export function HangoutClient() {
         {tab === "when" && rec && (
           <WhenTab data={data} rec={rec} reload={() => mutate()} highlight={highlight} clearHighlight={() => setHighlight(null)} goNext={() => setTab("what")} />
         )}
-        {tab === "what" && rec && <WhatTab data={data} rec={rec} reload={() => mutate()} goNext={() => setTab("plan")} />}
+        {tab === "what" && rec && <WhatTab data={data} rec={rec} actions={optionActions} goNext={() => setTab("plan")} />}
         {tab === "plan" && rec && (
           <PlanTab
             data={data}

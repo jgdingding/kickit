@@ -222,28 +222,26 @@ function AddToHangoutModal({ event, onClose }: { event: EventDTO | null; onClose
               {open.map((h) => (
                 <button
                   key={h.id}
-                  onClick={async () => {
-                    try {
-                      await api("POST", `/api/hangouts/${h.id}/options`, {
-                        type: "event",
-                        title: event.title,
-                        emoji: categoryEmoji(event.category),
-                        description: event.description,
-                        url: event.url,
-                        imageUrl: event.imageUrl,
-                        location: [event.venue, event.neighborhood ?? event.city].filter(Boolean).join(" · ") || event.address,
-                        priceText: formatPrice(event),
-                        isFree: event.isFree ?? (event.priceMin === 0 ? true : null),
-                        date: event.date,
-                        startTime: event.startTime,
-                        endTime: event.endTime,
-                        eventId: event.id,
-                      });
-                      toast(`Added to ${h.title}`);
-                      onClose();
-                    } catch (err) {
-                      toast((err as Error).message, "error");
-                    }
+                  onClick={() => {
+                    toast(`Added to ${h.title}`);
+                    onClose();
+                    void api("POST", `/api/hangouts/${h.id}/options`, {
+                      type: "event",
+                      title: event.title,
+                      emoji: categoryEmoji(event.category),
+                      description: event.description,
+                      url: event.url,
+                      imageUrl: event.imageUrl,
+                      location: [event.venue, event.neighborhood ?? event.city].filter(Boolean).join(" · ") || event.address,
+                      priceText: formatPrice(event),
+                      isFree: event.isFree ?? (event.priceMin === 0 ? true : null),
+                      date: event.date,
+                      startTime: event.startTime,
+                      endTime: event.endTime,
+                      eventId: event.id,
+                    }).catch((err: Error) => {
+                      toast(err.message || `Couldn't add to ${h.title}`, "error");
+                    });
                   }}
                   className="flex w-full items-center justify-between gap-3 rounded-xl bg-white p-3 text-left ring-1 ring-ink-200 transition hover:ring-brand-300"
                 >

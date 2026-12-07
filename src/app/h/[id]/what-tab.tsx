@@ -3,13 +3,37 @@
 import clsx from "clsx";
 import { ArrowRight, Backpack, CalendarDays, Clock, ExternalLink, Link2, MapPin, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Button, Card, EmptyState, useToast } from "@/components/ui";
+import { Button, Card, EmptyState } from "@/components/ui";
 import { EventImage } from "@/components/event-card";
-import { api } from "@/lib/client";
 import type { RecOutput } from "@/lib/recommend";
 import { formatDate, formatTime } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
 import { AddEventsModal, AddLibraryModal, AddLinkModal } from "./add-modals";
+
+export type AddOptionInput = {
+  type: OptionDTO["type"];
+  title: string;
+  emoji?: string | null;
+  description?: string | null;
+  url?: string | null;
+  imageUrl?: string | null;
+  location?: string | null;
+  priceText?: string | null;
+  isFree?: boolean | null;
+  date?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  hasGear?: boolean;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  eventId?: string | null;
+};
+
+export type OptionActions = {
+  addOption: (input: AddOptionInput) => void;
+  removeOption: (option: OptionDTO) => void;
+  voteOption: (optionId: string, value: number) => void;
+};
 
 const VOTES = [
   { value: 2, emoji: "😍", label: "Love" },
@@ -20,12 +44,12 @@ const VOTES = [
 export function WhatTab({
   data,
   rec,
-  reload,
+  actions,
   goNext,
 }: {
   data: HangoutDTO;
   rec: RecOutput;
-  reload: () => void;
+  actions: OptionActions;
   goNext: () => void;
 }) {
   const [modal, setModal] = useState<"library" | "events" | "link" | null>(null);
@@ -54,7 +78,7 @@ export function WhatTab({
             Add something from your stuff, browse what&apos;s happening, or paste a link. Everyone can vote.
           </EmptyState>
         ) : (
-          sorted.map((o) => <OptionCard key={o.id} option={o} data={data} rec={rec} reload={reload} />)
+          sorted.map((o) => <OptionCard key={o.id} option={o} data={data} rec={rec} actions={actions} />)
         )}
       </div>
 
@@ -78,9 +102,9 @@ export function WhatTab({
         <GroupGear data={data} onOpen={() => setModal("library")} />
       </div>
 
-      <AddLibraryModal open={modal === "library"} onClose={() => setModal(null)} data={data} reload={reload} />
-      <AddEventsModal open={modal === "events"} onClose={() => setModal(null)} data={data} reload={reload} />
-      <AddLinkModal open={modal === "link"} onClose={() => setModal(null)} data={data} reload={reload} />
+      <AddLibraryModal open={modal === "library"} onClose={() => setModal(null)} data={data} actions={actions} />
+      <AddEventsModal open={modal === "events"} onClose={() => setModal(null)} data={data} actions={actions} />
+      <AddLinkModal open={modal === "link"} onClose={() => setModal(null)} data={data} actions={actions} />
     </div>
   );
 }
@@ -139,34 +163,18 @@ const TYPE_LABEL: Record<OptionDTO["type"], string> = {
   custom: "Idea",
 };
 
-function OptionCard({ option: o, data, rec, reload }: { option: OptionDTO; data: HangoutDTO; rec: RecOutput; reload: () => void }) {
-  const toast = useToast();
+function OptionCard({ option: o, data, rec, actions }: { option: OptionDTO; data: HangoutDTO; rec: RecOutput; actions: OptionActions }) {
   const meId = data.me!.id;
-  const mine = o.votes.find((v) => v.userId === meId)?.value ?? 0;
-  const [optimistic, setOptimistic] = useState<number | null>(null);
-  const current = optimistic ?? mine;
+  const current = o.votes.find((v) => v.userId === meId)?.value ?? 0;
   const score = rec.optionScores.get(o.id);
   const canRemove = o.addedBy === meId || data.me!.isHost;
   const names = new Map(data.participants.map((p) => [p.userId, p.name]));
 
-  const vote = async (value: number) => {
-    const next = current === value ? 0 : value;
-    setOptimistic(next);
-    try {
-      await api("PUT", `/api/hangouts/${data.hangout.id}/options/${o.id}/vote`, { value: next });
-      reload();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setTimeout(() => setOptimistic(null), 400);
-    }
+  const vote = (value: number) => {
+    actions.voteOption(o.id, current === value ? 0 : value);
   };
 
-  const countFor = (v: number) => {
-    let n = o.votes.filter((x) => x.value === v && x.userId !== meId).length;
-    if (current === v) n++;
-    return n;
-  };
+  const countFor = (v: number) => o.votes.filter((x) => x.value === v).length;
   const votersFor = (v: number) =>
     o.votes
       .filter((x) => x.value === v)
@@ -206,10 +214,9 @@ function OptionCard({ option: o, data, rec, reload }: { option: OptionDTO; data:
             </div>
             {canRemove && (
               <button
-                onClick={async () => {
+                onClick={() => {
                   if (!confirm(`Remove "${o.title}"?`)) return;
-                  await api("DELETE", `/api/hangouts/${data.hangout.id}/options/${o.id}`);
-                  reload();
+                  actions.removeOption(o);
                 }}
                 className="rounded-full p-1.5 text-ink-300 hover:bg-red-50 hover:text-red-600"
                 aria-label="Remove"
