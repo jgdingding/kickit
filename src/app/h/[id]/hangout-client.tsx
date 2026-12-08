@@ -26,7 +26,7 @@ import { NameForm } from "@/components/name-form";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { Avatar, Badge, Button, Card, Chip, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
 import { googleCalendarUrl } from "@/lib/calendar";
-import { api, fetcher } from "@/lib/client";
+import { api, ApiError, fetcher } from "@/lib/client";
 import { ALL_MODULES, defaultModuleForOptionType, MEAL_META, MEAL_TYPES, MODULE_META, type HangoutModule, type MealType } from "@/lib/modules";
 import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
@@ -48,8 +48,12 @@ export function HangoutClient() {
   const tmpSeq = useRef(0);
 
   const { data, error, mutate, isLoading } = useSWR<HangoutDTO>(`/api/hangouts/${id}`, fetcher, {
-    refreshInterval: inFlight > 0 ? 0 : 5000,
+    refreshInterval: inFlight > 0 ? 0 : 15_000,
     revalidateOnFocus: inFlight === 0,
+    keepPreviousData: true,
+    shouldRetryOnError: (err) => !(err instanceof ApiError && err.status === 404),
+    errorRetryCount: 3,
+    errorRetryInterval: 2500,
   });
   const [tab, setTabState] = useState<Tab>((params.get("tab") as Tab) || "when");
   const [highlight, setHighlight] = useState<TimeWindow | null>(null);
@@ -288,14 +292,28 @@ export function HangoutClient() {
   };
 
   if (isLoading && !data) return <PageSkeleton />;
-  if (error || !data)
+  // Only show an error screen when we have no hangout data at all; a transient
+  // background poll failure must NEVER unmount the page or close an open modal!
+  if (!data) {
+    const is404 = error instanceof ApiError && error.status === 404;
     return (
       <div className="mx-auto max-w-lg px-4 py-16">
-        <EmptyState emoji="🫥" title="Hangout not found" action={<Link href="/new" className="font-medium text-brand-600">Start a new one →</Link>}>
-          The link might be wrong, or the host deleted it.
-        </EmptyState>
+        {is404 ? (
+          <EmptyState emoji="🫥" title="Hangout not found" action={<Link href="/new" className="font-medium text-brand-600">Start a new one →</Link>}>
+            The link might be wrong, or the host deleted it.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            emoji="📡"
+            title="Couldn't load this hangout"
+            action={<Button onClick={() => mutate()}>Try again</Button>}
+          >
+            {error instanceof Error ? error.message : "Temporary connection hiccup. Give it another try."}
+          </EmptyState>
+        )}
       </div>
     );
+  }
 
   if (!data.me?.isParticipant) return <JoinGate data={data} onJoined={() => mutate()} />;
 

@@ -1,17 +1,36 @@
 // Note: no `import "server-only"` here because CLI scripts (scrape, seed, migrate) import this too.
 import path from "node:path";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 
-export type DB = PostgresJsDatabase<typeof schema>;
+export type DB = NodePgDatabase<typeof schema>;
 
 const globalForDb = globalThis as unknown as { __dbPromise?: Promise<DB> };
 
+function preparePgConnection(rawUrl: string): { connectionString: string; ssl?: { rejectUnauthorized: false } } {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+    const sslMode = u.searchParams.get("sslmode")?.toLowerCase();
+    if (isLocal || sslMode === "disable") {
+      return { connectionString: rawUrl };
+    }
+    // Strip sslmode from query string so pg-connection-string doesn't force strict CA verification
+    // over Supabase Supavisor's pooler certificate chain, while still enforcing TLS.
+    u.searchParams.delete("sslmode");
+    return { connectionString: u.toString(), ssl: { rejectUnauthorized: false } };
+  } catch {
+    return { connectionString: rawUrl };
+  }
+}
+
 /**
  * Returns a Drizzle client.
- * - DATABASE_URL set  -> real Postgres (Supabase in production, use the pooler URL).
+ * - DATABASE_URL set  -> real Postgres via node-postgres Pool + Vercel attachDatabasePool
+ *                        (safely drains idle sockets before Fluid Compute suspends containers).
  * - otherwise         -> embedded PGlite stored in ./.data/pglite (zero-setup local dev).
- *   Migrations are applied automatically for PGlite.
+ *                        Migrations are applied automatically for PGlite.
  */
 export function getDb(): Promise<DB> {
   if (!globalForDb.__dbPromise) {
@@ -26,19 +45,26 @@ export function getDb(): Promise<DB> {
 async function createDb(): Promise<DB> {
   const url = process.env.DATABASE_URL;
   if (url) {
-    const { default: postgres } = await import("postgres");
-    const { drizzle } = await import("drizzle-orm/postgres-js");
-    // prepare:false is required for Supabase's transaction pooler (port 6543).
-    // Short idle_timeout & max_lifetime prevent warm Vercel Lambdas from writing to
-    // half-open sockets that PgBouncer already closed (which otherwise hang until 504).
-    const client = postgres(url, {
-      prepare: false,
-      max: 3,
-      idle_timeout: 15,
-      max_lifetime: 60 * 5,
-      connect_timeout: 10,
+    const { Pool } = await import("pg");
+    const { drizzle } = await import("drizzle-orm/node-postgres");
+    const { connectionString, ssl } = preparePgConnection(url);
+    const pool = new Pool({
+      connectionString,
+      ssl,
+      max: 5,
+      idleTimeoutMillis: 5_000,
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 15_000,
+      allowExitOnIdle: true,
     });
-    return drizzle(client, { schema });
+    pool.on("error", (err) => {
+      console.error("[db] idle client error:", err.message);
+    });
+    if (process.env.VERCEL) {
+      const { attachDatabasePool } = await import("@vercel/functions");
+      attachDatabasePool(pool);
+    }
+    return drizzle(pool, { schema });
   }
 
   if (process.env.VERCEL) {

@@ -1,14 +1,15 @@
 "use client";
 
 import { CalendarDays, Clock, Lock, MapPin, Sparkles, Trophy, Users } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { EventImage } from "@/components/event-card";
 import { Avatar, Badge, Button, Card, EmptyState } from "@/components/ui";
-import { MODULE_META } from "@/lib/modules";
+import { MODULE_META, type HangoutModule } from "@/lib/modules";
 import type { PairedItinerary, Recommendation, RecOutput, TimeWindow } from "@/lib/recommend";
 import { formatDate, formatMinRange } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
 import { LockModal, type LockDraft } from "./lock-modal";
+import { PlanExplorer, type PlanExplorerState } from "./plan-explorer";
 
 export function PlanTab({
   data,
@@ -30,7 +31,56 @@ export function PlanTab({
   const total = data.participants.length;
   const responded = rec.responded.length;
   const [draft, setDraft] = useState<LockDraft | null>(null);
+  const [customExplorer, setCustomExplorer] = useState<PlanExplorerState | null>(null);
   const names = new Map(data.participants.map((p) => [p.userId, p.name]));
+
+  const defaultExplorer = useMemo<PlanExplorerState>(() => {
+    const paired = isCombined ? rec.pairedItinerary : null;
+    const topRec = rec.recommendations[0];
+    const bestWin = rec.bestTimes[0];
+    const selectedByModule: Partial<Record<HangoutModule, string>> = {};
+    if (paired) {
+      for (const step of paired.steps) selectedByModule[step.module] = step.optionId;
+      return { date: paired.date, startMin: paired.startMin, endMin: paired.endMin, selectedByModule };
+    }
+    for (const m of h.modules) {
+      const pick = rec.recommendationsByModule[m]?.[0]?.optionId ?? data.options.find((o) => o.module === m)?.id;
+      if (pick) selectedByModule[m] = pick;
+    }
+    if (topRec) {
+      return {
+        date: topRec.suggested.date,
+        startMin: topRec.suggested.startMin,
+        endMin: topRec.suggested.endMin,
+        selectedByModule,
+      };
+    }
+    if (bestWin) {
+      return {
+        date: bestWin.date,
+        startMin: bestWin.startMin,
+        endMin: Math.min(bestWin.endMin, bestWin.startMin + Math.max(h.minDurationMin, 120)),
+        selectedByModule,
+      };
+    }
+    return {
+      date: h.startDate,
+      startMin: h.dayStartMin,
+      endMin: Math.min(h.dayEndMin, h.dayStartMin + Math.max(h.minDurationMin, 120)),
+      selectedByModule,
+    };
+  }, [isCombined, rec, h.modules, h.startDate, h.dayStartMin, h.dayEndMin, h.minDurationMin, data.options]);
+
+  const explorer = customExplorer ?? defaultExplorer;
+
+  const tryInExplorer = (patch: Partial<PlanExplorerState>, mod?: HangoutModule, optionId?: string) => {
+    const base = customExplorer ?? defaultExplorer;
+    setCustomExplorer({
+      ...base,
+      ...patch,
+      selectedByModule: mod ? { ...base.selectedByModule, [mod]: optionId } : (patch.selectedByModule ?? base.selectedByModule),
+    });
+  };
 
   const lock = (
     optionId: string | null,
@@ -126,6 +176,17 @@ export function PlanTab({
         </EmptyState>
       )}
 
+      {/* Flexible interactive Plan explorer: pick any time + any option(s) */}
+      <PlanExplorer
+        data={data}
+        rec={rec}
+        state={explorer}
+        onChange={setCustomExplorer}
+        isHost={isHost}
+        onLock={(optionIds, slot) => lock(optionIds[0] ?? null, slot, optionIds)}
+        onShowTime={showTime}
+      />
+
       {/* Per-module breakdown when combined */}
       {isCombined && rec.recommendations.length > 0 && (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -151,7 +212,11 @@ export function PlanTab({
                           <EventImage src={o.imageUrl} emoji={o.emoji ?? meta.emoji} className="size-11 shrink-0 rounded-lg" />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-sm font-semibold">{o.title}</div>
-                            <button onClick={() => showTime(r.window)} className="text-left text-xs text-ink-500 hover:text-ink-800">
+                            <button
+                              onClick={() => tryInExplorer({ date: r.suggested.date, startMin: r.suggested.startMin, endMin: r.suggested.endMin }, mod, o.id)}
+                              className="text-left text-xs text-ink-500 hover:text-brand-600"
+                              title="Load into explorer above"
+                            >
                               {formatDate(r.suggested.date)} · {formatMinRange(r.suggested.startMin, r.suggested.endMin)} · {r.reasons[0]}
                             </button>
                           </div>
@@ -185,7 +250,11 @@ export function PlanTab({
                     <EventImage src={o.imageUrl} emoji={o.emoji ?? "✨"} className="size-11 shrink-0 rounded-lg" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold">{o.title}</div>
-                      <button onClick={() => showTime(r.window)} className="text-left text-xs text-ink-500 hover:text-ink-800">
+                      <button
+                        onClick={() => tryInExplorer({ date: r.suggested.date, startMin: r.suggested.startMin, endMin: r.suggested.endMin }, r.module, o.id)}
+                        className="text-left text-xs text-ink-500 hover:text-brand-600"
+                        title="Load into explorer above"
+                      >
                         {formatDate(r.suggested.date)} · {formatMinRange(r.suggested.startMin, r.suggested.endMin)} · {r.reasons[0]}
                       </button>
                     </div>
@@ -219,7 +288,17 @@ export function PlanTab({
                       <span className="text-[10px] uppercase leading-none">{formatDate(w.date).slice(0, 3)}</span>
                       <span className="text-base font-semibold leading-tight">{Number(w.date.slice(8))}</span>
                     </div>
-                    <button className="min-w-0 flex-1 text-left" onClick={() => showTime(w)}>
+                    <button
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() =>
+                        tryInExplorer({
+                          date: w.date,
+                          startMin: w.startMin,
+                          endMin: Math.min(w.endMin, w.startMin + Math.max(h.minDurationMin, 120)),
+                        })
+                      }
+                      title="Inspect this time in the explorer above"
+                    >
                       <div className="text-sm font-semibold">{formatMinRange(w.startMin, w.endMin)}</div>
                       <div className="flex items-center gap-1 text-xs text-ink-500">
                         {everyone ? (

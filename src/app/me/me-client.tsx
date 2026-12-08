@@ -17,11 +17,28 @@ import { BoardGamesSection } from "./board-games-section";
 import { RestaurantsSection } from "./restaurants-section";
 
 export function MeClient() {
-  const { user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, isLoading, mutate } = useMe();
+  const { me, user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, error, isLoading, mutate } = useMe();
   const params = useSearchParams();
   const toast = useToast();
 
-  if (isLoading) return <PageSkeleton />;
+  if (isLoading && !me) return <PageSkeleton />;
+
+  if (error && !me) {
+    return (
+      <div className="mx-auto w-full max-w-lg px-4 py-12 sm:px-6">
+        <Card className="p-6 text-center sm:p-8">
+          <div className="text-4xl">📡</div>
+          <h1 className="mt-3 text-xl font-semibold tracking-tight">Couldn&apos;t load your profile</h1>
+          <p className="mt-1 text-sm text-ink-500">
+            {error instanceof Error ? error.message : "Temporary connection hiccup — your data is safe."}
+          </p>
+          <div className="mt-5">
+            <Button onClick={() => mutate()}>Try again</Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   const oauthStatus = params.get("oauth");
 

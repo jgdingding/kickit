@@ -11,8 +11,12 @@ import { formatDateRange, thisWeekend, todayLA } from "@/lib/time";
 import type { EventDTO, HangoutSummary } from "@/lib/types";
 
 export function HomeClient() {
-  const { user } = useMe();
-  const { data: mine } = useSWR<{ hangouts: HangoutSummary[] }>(user ? "/api/hangouts" : null, fetcher);
+  const { user, error: meError, mutate: retryMe } = useMe();
+  const { data: mine, error: hangoutsError, mutate: retryHangouts } = useSWR<{ hangouts: HangoutSummary[] }>(
+    user ? "/api/hangouts" : null,
+    fetcher,
+    { keepPreviousData: true, errorRetryCount: 2 },
+  );
   const wk = thisWeekend();
   const { data: ev } = useSWR<{ events: EventDTO[] }>(`/api/events?from=${wk.start}&to=${wk.end}&limit=120`, fetcher);
   const today = todayLA();
@@ -56,6 +60,23 @@ export function HomeClient() {
       </section>
 
       {/* Your hangouts */}
+      {(meError || hangoutsError) && !mine && (
+        <section className="mt-8">
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200/70">
+            <span>Couldn&apos;t load your hangouts right now.</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (meError) void retryMe();
+                if (hangoutsError) void retryHangouts();
+              }}
+              className="font-semibold underline"
+            >
+              Retry
+            </button>
+          </div>
+        </section>
+      )}
       {upcoming.length > 0 && (
         <section className="mt-10">
           <h2 className="text-xl font-semibold tracking-tight">Your hangouts</h2>
