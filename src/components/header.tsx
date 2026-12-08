@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Compass, Plus } from "lucide-react";
+import { Compass, HelpCircle, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Avatar } from "@/components/ui";
@@ -50,6 +50,7 @@ export function Header() {
         <Logo />
         <nav className="flex items-center gap-1">
           {navLink("/discover", "Discover", <Compass className="size-4" />)}
+          {navLink("/how-it-works", "How it works", <HelpCircle className="size-4" />)}
           <Link
             href="/new"
             className="flex h-9 items-center gap-1.5 rounded-full bg-brand-500 px-3 text-sm font-medium text-white shadow-sm transition hover:bg-brand-600"

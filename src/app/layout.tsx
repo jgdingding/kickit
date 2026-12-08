@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
@@ -40,7 +41,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </Suspense>
           <main className="flex-1">{children}</main>
           <footer className="mx-auto w-full max-w-6xl px-4 py-10 text-center text-xs text-ink-400 sm:px-6">
-            {APP_NAME} · Events from Funcheap SF, Eventbrite, DoTheBay, SF Station, Ticketmaster &amp; EDMTrain.
+            {APP_NAME} ·{" "}
+            <Link href="/how-it-works" className="underline hover:text-ink-600">
+              How it works
+            </Link>{" "}
+            · Events from Funcheap SF, Eventbrite, DoTheBay, SF Station, Ticketmaster &amp; EDMTrain.
             Always check the organizer&apos;s site for final details.
           </footer>
         </ToastProvider>

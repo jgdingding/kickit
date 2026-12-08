@@ -20,7 +20,8 @@ export function HomeClient() {
   const wk = thisWeekend();
   const { data: ev } = useSWR<{ events: EventDTO[] }>(`/api/events?from=${wk.start}&to=${wk.end}&limit=120`, fetcher);
   const today = todayLA();
-  const upcoming = (mine?.hangouts ?? []).filter((h) => h.endDate >= today);
+  const upcoming = (mine?.hangouts ?? []).filter((h) => (h.lockedDate ?? h.endDate) >= today);
+  const pastCount = (mine?.hangouts ?? []).length - upcoming.length;
   const picks = pickVariety(ev?.events ?? [], 10);
 
   return (
@@ -79,7 +80,14 @@ export function HomeClient() {
       )}
       {upcoming.length > 0 && (
         <section className="mt-10">
-          <h2 className="text-xl font-semibold tracking-tight">Your hangouts</h2>
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">Your hangouts</h2>
+            {pastCount > 0 && (
+              <Link href="/me#hangouts" className="text-sm font-medium text-brand-600 hover:text-brand-700">
+                Past hangouts ({pastCount}) →
+              </Link>
+            )}
+          </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {upcoming.map((h) => (
               <Link key={h.id} href={`/h/${h.id}`}>

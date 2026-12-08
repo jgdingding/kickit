@@ -14,6 +14,7 @@ import { QUICK_ACTIVITIES } from "@/lib/categories";
 import { api, useMe } from "@/lib/client";
 import type { BoardGameDTO, LibraryItemDTO, MeDTO, MeUserDTO, UserRestaurantDTO } from "@/lib/types";
 import { BoardGamesSection } from "./board-games-section";
+import { MyHangoutsSection } from "./hangouts-section";
 import { RestaurantsSection } from "./restaurants-section";
 
 export function MeClient() {
@@ -486,8 +487,11 @@ function Profile({
         )}
       </div>
 
+      {/* Upcoming & Past Hangouts */}
+      <MyHangoutsSection />
+
       {/* Your lists — front and center, each with its own inline emoji + add bar */}
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
         <LibraryList
           title="🎒 Gear I own"
           subtitle="Stuff you can bring along"

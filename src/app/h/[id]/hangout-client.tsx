@@ -2,11 +2,13 @@
 
 import clsx from "clsx";
 import {
+  ArrowRight,
   CalendarCheck,
   CalendarDays,
   Check,
   Copy,
   Download,
+  HelpCircle,
   Lock,
   MoreHorizontal,
   Pencil,
@@ -23,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { GoogleButton } from "@/components/google-button";
 import { NameForm } from "@/components/name-form";
+import { hasSeenTour, OnboardingModal } from "@/components/onboarding-modal";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { Avatar, Badge, Button, Card, Chip, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
 import { googleCalendarUrl } from "@/lib/calendar";
@@ -58,6 +61,9 @@ export function HangoutClient() {
   });
   const [tab, setTabState] = useState<Tab>((params.get("tab") as Tab) || "when");
   const [highlight, setHighlight] = useState<TimeWindow | null>(null);
+  const [manualTourOpen, setManualTourOpen] = useState(false);
+  const [tourDismissed, setTourDismissed] = useState(false);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
   const created = params.get("created") === "1";
 
   const optionActions: OptionActions = {
@@ -320,6 +326,13 @@ export function HangoutClient() {
 
   const h = data.hangout;
   const responded = rec?.responded.length ?? 0;
+  const hasMyAvailability = Boolean(meId && rec?.responded.includes(meId));
+  const hasMyWhatInput = Boolean(
+    meId && data.options.some((o) => o.addedBy === meId || o.votes.some((v) => v.userId === meId)),
+  );
+  const showChecklist = h.status === "open" && !checklistDismissed && !(hasMyAvailability && hasMyWhatInput);
+  const tourOpen = manualTourOpen || (!tourDismissed && !created && h.status === "open" && !hasSeenTour());
+
   const lockedIds = h.lockedOptionIds.length ? h.lockedOptionIds : h.lockedOptionId ? [h.lockedOptionId] : [];
   const lockedOptions = lockedIds
     .map((oid) => data.options.find((o) => o.id === oid))
@@ -331,9 +344,70 @@ export function HangoutClient() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6 sm:px-6">
-      <HangoutHeader data={data} responded={rec?.responded ?? []} reload={() => mutate()} onRemoveGuest={removeParticipant} />
+      <HangoutHeader
+        data={data}
+        responded={rec?.responded ?? []}
+        reload={() => mutate()}
+        onRemoveGuest={removeParticipant}
+        onOpenTour={() => setManualTourOpen(true)}
+      />
 
       {created && <InviteCallout id={h.id} />}
+
+      {showChecklist && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 text-sm shadow-sm ring-1 ring-ink-200/70">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab("when")}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition",
+                hasMyAvailability
+                  ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                  : tab === "when"
+                    ? "bg-brand-500 text-white"
+                    : "bg-brand-50 text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100",
+              )}
+            >
+              {hasMyAvailability ? <Check className="size-3.5" /> : <span className="font-bold">1.</span>}
+              Mark when you&apos;re free
+            </button>
+            <ArrowRight className="size-3.5 text-ink-300" />
+            <button
+              type="button"
+              onClick={() => setTab("what")}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition",
+                hasMyWhatInput
+                  ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                  : hasMyAvailability
+                    ? "bg-brand-500 text-white shadow-sm hover:bg-brand-600"
+                    : "bg-ink-100 text-ink-700 hover:bg-ink-200",
+              )}
+            >
+              {hasMyWhatInput ? <Check className="size-3.5" /> : <span className="font-bold">2.</span>}
+              {hasMyAvailability ? "Next: vote & add ideas / local events →" : "Vote & add ideas on What"}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setManualTourOpen(true)}
+              className="text-xs font-medium text-ink-500 hover:text-ink-800"
+            >
+              Quick tour
+            </button>
+            <button
+              type="button"
+              onClick={() => setChecklistDismissed(true)}
+              className="rounded-full p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+              aria-label="Dismiss checklist"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {h.status === "locked" && h.lockedDate != null && h.lockedStartMin != null && h.lockedEndMin != null && (
         <LockedBanner
@@ -397,6 +471,13 @@ export function HangoutClient() {
           />
         )}
       </div>
+      <OnboardingModal
+        open={tourOpen}
+        onClose={() => {
+          setManualTourOpen(false);
+          setTourDismissed(true);
+        }}
+      />
     </div>
   );
 }
@@ -429,11 +510,13 @@ function HangoutHeader({
   responded,
   reload,
   onRemoveGuest,
+  onOpenTour,
 }: {
   data: HangoutDTO;
   responded: string[];
   reload: () => void;
   onRemoveGuest: (userId: string, name: string) => void;
+  onOpenTour: () => void;
 }) {
   const h = data.hangout;
   const share = useShare();
@@ -463,6 +546,9 @@ function HangoutHeader({
           {h.description && <p className="mt-2 max-w-2xl whitespace-pre-line text-ink-600">{h.description}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" onClick={onOpenTour} title="How this works" aria-label="How this works" className="px-2.5">
+            <HelpCircle className="size-4" />
+          </Button>
           <Button onClick={() => share(h.id, h.title)} variant="dark">
             <Share2 className="size-4" /> <span className="hidden sm:inline">Invite</span>
           </Button>

@@ -125,6 +125,7 @@ export type HangoutSummary = {
   title: string;
   startDate: string;
   endDate: string;
+  lockedDate: string | null;
   status: "open" | "locked";
   modules: HangoutModule[];
   isHost: boolean;
