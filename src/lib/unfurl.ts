@@ -620,14 +620,13 @@ async function fetchPage(url: string, userAgent: string): Promise<{ ok: boolean;
 async function enrichFromHints(result: UnfurlResult, hints: UrlHints): Promise<UnfurlResult> {
   if (hints.kind === "google_maps" && hints.title) {
     try {
-      const { isGooglePlacesEnabled, searchRestaurants } = await import("@/lib/restaurants");
+      const { isGooglePlacesEnabled, lookupPlaceByNameAndCoords } = await import("@/lib/restaurants");
       if (isGooglePlacesEnabled()) {
-        const res = await searchRestaurants({
-          query: hints.title,
-          nearLat: hints.lat,
-          nearLng: hints.lng,
+        const top = await lookupPlaceByNameAndCoords({
+          name: hints.title,
+          lat: hints.lat,
+          lng: hints.lng,
         });
-        const top = res.results[0];
         if (top) {
           result.title = top.name;
           result.location = top.address || top.neighborhood || result.location;

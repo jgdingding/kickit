@@ -292,3 +292,39 @@ export function normalizeGooglePlace(p: GooglePlaceRaw): PlaceSearchResult | nul
     lng: typeof p.location?.longitude === "number" ? p.location.longitude : null,
   };
 }
+
+function approxMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * 111_320;
+  const dLng = (lng2 - lng1) * 111_320 * Math.cos(((lat1 + lat2) / 2) * (Math.PI / 180));
+  return Math.hypot(dLat, dLng);
+}
+
+function normPlaceName(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function isMatchingPlace(
+  targetName: string,
+  targetLat: number | null,
+  targetLng: number | null,
+  cand: Pick<PlaceSearchResult, "name" | "lat" | "lng">,
+): boolean {
+  const a = normPlaceName(targetName);
+  const b = normPlaceName(cand.name);
+  if (!a || !b) return false;
+
+  const aTokens = a.split(" ").filter((t) => t.length >= 2);
+  const bTokens = new Set(b.split(" ").filter((t) => t.length >= 2));
+  const overlap = aTokens.filter((t) => bTokens.has(t)).length;
+  const nameMatches = a === b || a.includes(b) || b.includes(a) || (aTokens.length > 0 && overlap / aTokens.length >= 0.5);
+
+  if (targetLat != null && targetLng != null && cand.lat != null && cand.lng != null) {
+    const dist = approxMeters(targetLat, targetLng, cand.lat, cand.lng);
+    return nameMatches && dist <= 350;
+  }
+  return nameMatches;
+}

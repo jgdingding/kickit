@@ -7,6 +7,7 @@ import {
 } from "@/lib/movies-shared";
 import {
   inspectRestaurantCsv,
+  isMatchingPlace,
   normalizeGooglePlace,
   normalizeListType,
   normalizePriceTier,
@@ -164,5 +165,23 @@ describe("restaurants-shared", () => {
       priceTier: "$$",
       neighborhood: "San Francisco",
     });
+  });
+
+  it("rejects mismatched Google Places candidates when enriching a Google Maps pin", () => {
+    expect(
+      isMatchingPlace("Honeymood", 37.783, -122.4671, {
+        name: "The Post Room",
+        lat: 37.7889,
+        lng: -122.4083,
+      }),
+    ).toBe(false);
+
+    expect(
+      isMatchingPlace("Honeymood", 37.783, -122.4671, {
+        name: "Honeymood",
+        lat: 37.7831,
+        lng: -122.467,
+      }),
+    ).toBe(true);
   });
 });
