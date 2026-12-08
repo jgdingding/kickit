@@ -28,6 +28,7 @@ import { Avatar, Badge, Button, Card, Chip, EmptyState, Field, Input, Modal, Sel
 import { googleCalendarUrl } from "@/lib/calendar";
 import { api, ApiError, fetcher } from "@/lib/client";
 import { ALL_MODULES, defaultModuleForOptionType, MEAL_META, MEAL_TYPES, MODULE_META, type HangoutModule, type MealType } from "@/lib/modules";
+import { findFreeNamesForLockedSlot, formatLockedPlanText } from "@/lib/plan-share";
 import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
@@ -338,6 +339,7 @@ export function HangoutClient() {
         <LockedBanner
           data={data}
           rec={rec}
+          lockedOptions={lockedOptions}
           title={lockedTitle}
           emoji={lockedEmoji}
           location={lockedLocation}
@@ -575,6 +577,7 @@ function InviteCallout({ id }: { id: string }) {
 function LockedBanner({
   data,
   rec,
+  lockedOptions,
   title,
   emoji,
   location,
@@ -583,6 +586,7 @@ function LockedBanner({
 }: {
   data: HangoutDTO;
   rec: RecOutput | null;
+  lockedOptions: OptionDTO[];
   title: string;
   emoji: string;
   location: string | null;
@@ -590,7 +594,9 @@ function LockedBanner({
   reload: () => void;
 }) {
   const h = data.hangout;
+  const toast = useToast();
   const [editing, setEditing] = useState(false);
+  const [copiedPlan, setCopiedPlan] = useState(false);
   const cal = {
     title: `${h.title}: ${title}`,
     date: h.lockedDate!,
@@ -600,6 +606,25 @@ function LockedBanner({
     url,
     description: h.description,
   };
+
+  const copyPlanText = async () => {
+    const freeNames = findFreeNamesForLockedSlot(h, data.participants, rec);
+    const text = formatLockedPlanText({
+      hangoutTitle: h.title,
+      date: h.lockedDate!,
+      startMin: h.lockedStartMin!,
+      endMin: h.lockedEndMin!,
+      lockedOptions,
+      freeNames,
+      allParticipantNames: data.participants.map((p) => p.name),
+      shareUrl: shareUrl(h.id),
+    });
+    await navigator.clipboard.writeText(text);
+    setCopiedPlan(true);
+    toast("Plan copied for the group chat! 📋");
+    setTimeout(() => setCopiedPlan(false), 2000);
+  };
+
   return (
     <div className="mt-5 overflow-hidden rounded-2xl bg-emerald-600 text-white shadow-card">
       <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
@@ -613,7 +638,15 @@ function LockedBanner({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={googleCalendarUrl(cal)} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+          <button
+            type="button"
+            onClick={copyPlanText}
+            className="flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-50 active:scale-95"
+          >
+            {copiedPlan ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {copiedPlan ? "Copied!" : "Copy plan"}
+          </button>
+          <a href={googleCalendarUrl(cal)} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
             <CalendarCheck className="size-4" /> Google Cal
           </a>
           <a href={`/api/hangouts/${h.id}/ics`} className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
