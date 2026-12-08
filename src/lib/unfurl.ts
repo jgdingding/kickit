@@ -58,6 +58,11 @@ function isUselessTitle(title: string | null | undefined, siteName?: string | nu
   return false;
 }
 
+function isUselessImage(url: string | null | undefined): boolean {
+  if (!url) return true;
+  return /maps\.google(?:apis)?\.com\/maps\/api\/staticmap/i.test(url);
+}
+
 function isUselessDescription(desc: string | null | undefined): boolean {
   if (!desc) return true;
   const d = desc.trim();
@@ -537,7 +542,8 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
   const ogTitle = meta("og:title");
   const ogDesc = meta("og:description") ?? meta("description") ?? meta("twitter:description");
   result.siteName = meta("og:site_name") ?? result.siteName;
-  result.imageUrl = meta("og:image") ?? meta("twitter:image");
+  const rawImage = meta("og:image") ?? meta("twitter:image");
+  result.imageUrl = isUselessImage(rawImage) ? null : rawImage;
 
   const isInstagram = /(?:^|\.)instagram\.com$/i.test(new URL(url).hostname) || result.siteName === "Instagram";
   let rawCaptionForExtraction: string | null = null;

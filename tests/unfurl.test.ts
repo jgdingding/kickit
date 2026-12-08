@@ -75,7 +75,7 @@ Tickets for fro-yo will be honored from 12-3pm and from 3-4:30pm no tickets are 
     expect(parsed.title).toBe("Pineapple King Bakery");
     expect(parsed.location).toBe("San Francisco");
     expect(parsed.description).toBeNull();
-    expect(parsed.imageUrl).toContain("staticmap");
+    expect(parsed.imageUrl).toBeNull();
   });
 
   it("extracts movie title, date, and theater hint from Regal and AMC URLs", () => {
