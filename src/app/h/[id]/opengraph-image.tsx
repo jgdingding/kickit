@@ -21,7 +21,8 @@ export default async function Image({ params }: { params: Promise<{ id: string }
     : h
       ? formatDateRange(h.startDate, h.endDate)
       : "Pick a time & plan together";
-  const hostLine = h?.hostName ? `${h.hostName} invited you` : "You're invited";
+  const eyebrow = h?.hostName ? `LET'S HANGOUT · ${h.hostName.toUpperCase()} INVITED YOU` : "LET'S HANGOUT · YOU'RE INVITED";
+  const ctaText = isLocked ? "View plan & add to calendar →" : "Mark when you're free & vote →";
   const moduleTags =
     h && (h.modules.length > 1 || h.modules[0] !== "activities")
       ? h.modules.map((m) => MODULE_META[m].shortLabel)
@@ -61,13 +62,14 @@ export default async function Image({ params }: { params: Promise<{ id: string }
             >
               K
             </div>
-            <div style={{ fontSize: 32, fontWeight: 700, letterSpacing: "-0.02em" }}>{APP_NAME}</div>
+            <div style={{ display: "flex", fontSize: 32, fontWeight: 700, letterSpacing: "-0.02em" }}>{APP_NAME}</div>
           </div>
 
           <div style={{ display: "flex", gap: 12 }}>
             {isLocked && (
               <div
                 style={{
+                  display: "flex",
                   background: "#10b981",
                   color: "#ffffff",
                   padding: "10px 22px",
@@ -76,13 +78,14 @@ export default async function Image({ params }: { params: Promise<{ id: string }
                   fontWeight: 600,
                 }}
               >
-                It&apos;s a plan!
+                {"It's a plan!"}
               </div>
             )}
             {moduleTags.map((tag) => (
               <div
                 key={tag}
                 style={{
+                  display: "flex",
                   background: "rgba(255,255,255,0.14)",
                   color: "#ffd6cc",
                   padding: "10px 22px",
@@ -101,17 +104,18 @@ export default async function Image({ params }: { params: Promise<{ id: string }
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div
             style={{
-              fontSize: 24,
+              display: "flex",
+              fontSize: 22,
               fontWeight: 700,
-              letterSpacing: "0.12em",
-              textTransform: "uppercase",
+              letterSpacing: "0.1em",
               color: "#ff9b82",
             }}
           >
-            Let&apos;s Hangout · {hostLine}
+            {eyebrow}
           </div>
           <div
             style={{
+              display: "flex",
               fontSize: title.length > 34 ? 58 : 72,
               fontWeight: 700,
               lineHeight: 1.08,
@@ -121,7 +125,7 @@ export default async function Image({ params }: { params: Promise<{ id: string }
           >
             {title}
           </div>
-          <div style={{ fontSize: 32, color: "#e7e2da", fontWeight: 500 }}>{whenLine}</div>
+          <div style={{ display: "flex", fontSize: 32, color: "#e7e2da", fontWeight: 500 }}>{whenLine}</div>
         </div>
 
         {/* Bottom CTA pill */}
@@ -138,9 +142,9 @@ export default async function Image({ params }: { params: Promise<{ id: string }
               fontWeight: 600,
             }}
           >
-            {isLocked ? "View plan & add to calendar →" : "Mark when you're free & vote →"}
+            {ctaText}
           </div>
-          <div style={{ fontSize: 22, color: "#a8a29e" }}>No sign-up needed</div>
+          <div style={{ display: "flex", fontSize: 22, color: "#a8a29e" }}>No sign-up needed</div>
         </div>
       </div>
     ),

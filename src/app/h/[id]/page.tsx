@@ -10,6 +10,7 @@ import { HangoutClient } from "./hangout-client";
 type Props = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  await connection();
   const { id } = await params;
   const h = await getHangoutPreview(id);
   if (!h) {
