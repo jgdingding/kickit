@@ -7,10 +7,21 @@ import { ToastProvider } from "@/components/ui";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 import "./globals.css";
 
+const baseUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : process.env.APP_URL || "http://localhost:3000";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(baseUrl),
   title: { default: `${APP_NAME}: ${APP_TAGLINE}`, template: `%s · ${APP_NAME}` },
   description:
     "Find things to do around the Bay, pool your friends' favorite activities, and find a time that works for everyone.",
+  openGraph: {
+    siteName: APP_NAME,
+    type: "website",
+  },
 };
 
 export const viewport: Viewport = {

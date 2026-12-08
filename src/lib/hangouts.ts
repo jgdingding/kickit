@@ -19,6 +19,52 @@ export async function getHangoutOr404(id: string) {
   return h;
 }
 
+export type HangoutPreview = {
+  id: string;
+  title: string;
+  description: string | null;
+  hostName: string | null;
+  startDate: string;
+  endDate: string;
+  modules: ReturnType<typeof normalizeModules>;
+  status: "open" | "locked";
+  lockedDate: string | null;
+  lockedStartMin: number | null;
+  lockedEndMin: number | null;
+};
+
+/** Lightweight, fault-tolerant query for link previews (iMessage/Messenger/OG cards). */
+export async function getHangoutPreview(id: string): Promise<HangoutPreview | null> {
+  try {
+    const db = await getDb();
+    const [row] = await db
+      .select({
+        id: hangouts.id,
+        title: hangouts.title,
+        description: hangouts.description,
+        hostName: users.name,
+        startDate: hangouts.startDate,
+        endDate: hangouts.endDate,
+        modules: hangouts.modules,
+        status: hangouts.status,
+        lockedDate: hangouts.lockedDate,
+        lockedStartMin: hangouts.lockedStartMin,
+        lockedEndMin: hangouts.lockedEndMin,
+      })
+      .from(hangouts)
+      .leftJoin(users, eq(users.id, hangouts.hostId))
+      .where(eq(hangouts.id, id))
+      .limit(1);
+    if (!row) return null;
+    return {
+      ...row,
+      modules: normalizeModules(row.modules),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function isParticipant(hangoutId: string, userId: string) {
   const db = await getDb();
   const [row] = await db
