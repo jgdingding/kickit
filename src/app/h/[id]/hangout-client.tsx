@@ -32,6 +32,7 @@ import { googleCalendarUrl } from "@/lib/calendar";
 import { api, ApiError, fetcher } from "@/lib/client";
 import { ALL_MODULES, defaultModuleForOptionType, MEAL_META, MEAL_TYPES, MODULE_META, type HangoutModule, type MealType } from "@/lib/modules";
 import { findFreeNamesForLockedSlot, formatLockedPlanText } from "@/lib/plan-share";
+import { namesMatchForReclaim, normalizeReclaimName } from "@/lib/reclaim";
 import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
@@ -143,6 +144,52 @@ export function HangoutClient() {
         } catch (err) {
           mutate((cur) => (cur ? { ...cur, options: [...cur.options, option] } : cur), { revalidate: false });
           toast((err as Error).message || "Couldn't remove option", "error");
+        } finally {
+          setInFlight((n) => Math.max(0, n - 1));
+        }
+      };
+      void run();
+    },
+
+    updateOption: (option: OptionDTO, patch) => {
+      const merged: OptionDTO = {
+        ...option,
+        ...patch,
+        metadata:
+          patch.metadata !== undefined
+            ? patch.metadata
+              ? { ...(option.metadata ?? {}), ...patch.metadata }
+              : null
+            : option.metadata,
+      };
+      mutate(
+        (cur) =>
+          cur ? { ...cur, options: cur.options.map((o) => (o.id === option.id ? merged : o)) } : cur,
+        { revalidate: false },
+      );
+      setInFlight((n) => n + 1);
+      const run = async () => {
+        let resolvedId = option.id;
+        try {
+          const pending = pendingOptionIds.current.get(option.id);
+          const realId = pending ? await pending : option.id;
+          if (!realId) return;
+          resolvedId = realId;
+          await api("PATCH", `/api/hangouts/${id}/options/${realId}`, patch);
+        } catch (err) {
+          mutate(
+            (cur) =>
+              cur
+                ? {
+                    ...cur,
+                    options: cur.options.map((o) =>
+                      o.id === resolvedId || o.id === option.id ? { ...option, id: o.id } : o,
+                    ),
+                  }
+                : cur,
+            { revalidate: false },
+          );
+          toast((err as Error).message || "Couldn't update option", "error");
         } finally {
           setInFlight((n) => Math.max(0, n - 1));
         }
@@ -782,15 +829,46 @@ function LockedBanner({
 function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }) {
   const h = data.hangout;
   const host = data.participants.find((p) => p.isHost);
+  const guestParticipants = data.participants.filter((p) => p.isGuest);
   const [switching, setSwitching] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pendingClaim, setPendingClaim] = useState<{
+    matches: HangoutDTO["participants"];
+    typedName: string;
+  } | null>(null);
+  const [googleNameHint, setGoogleNameHint] = useState<string | null>(null);
   const toast = useToast();
   const { mutate } = useSWRConfig();
 
-  const join = async (name?: string) => {
-    await api("POST", `/api/hangouts/${h.id}/join`, { name: name ?? null });
+  const join = async (payload: { name?: string | null; claimUserId?: string | null; claimName?: string | null }) => {
+    await api("POST", `/api/hangouts/${h.id}/join`, payload);
     await mutate("/api/me");
     onJoined();
+  };
+
+  const handleGuestNameSubmit = async (rawName: string) => {
+    const trimmed = rawName.trim();
+    const norm = normalizeReclaimName(trimmed);
+    // Name-gated reclaim: only prompt if the typed name closely matches an existing guest in this hangout.
+    const matchingGuests = guestParticipants
+      .filter((p) => namesMatchForReclaim(trimmed, p.name))
+      .sort((a, b) => {
+        const aExact = normalizeReclaimName(a.name) === norm ? 0 : 1;
+        const bExact = normalizeReclaimName(b.name) === norm ? 0 : 1;
+        return aExact - bExact;
+      });
+    if (matchingGuests.length > 0) {
+      setGoogleNameHint(null);
+      setPendingClaim({ matches: matchingGuests, typedName: trimmed });
+      return;
+    }
+    // If they typed a name matching a Google-linked participant, nudge Google Sign-In once (or let them join fresh).
+    const matchingGoogle = data.participants.find((p) => !p.isGuest && namesMatchForReclaim(trimmed, p.name));
+    if (matchingGoogle && googleNameHint !== norm) {
+      setGoogleNameHint(norm);
+      return;
+    }
+    await join({ name: trimmed });
   };
 
   return (
@@ -825,7 +903,7 @@ function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await join();
+                    await join({ name: null });
                   } catch (err) {
                     toast((err as Error).message, "error");
                     setBusy(false);
@@ -845,10 +923,114 @@ function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }
                 Not {data.me.name}?
               </button>
             </div>
+          ) : pendingClaim ? (
+            <div className="space-y-4">
+              {pendingClaim.matches.length === 1 ? (
+                <>
+                  <div className="flex items-center gap-3 rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-200">
+                    <Avatar
+                      name={pendingClaim.matches[0].name}
+                      seed={pendingClaim.matches[0].userId}
+                      src={pendingClaim.matches[0].avatarUrl}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h2 className="font-semibold text-ink-900">
+                        Welcome back, {pendingClaim.matches[0].name}?
+                      </h2>
+                      <p className="text-xs text-ink-600">
+                        This restores your saved availability and votes in this hangout on this device.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    size="lg"
+                    className="w-full"
+                    loading={busy}
+                    onClick={async () => {
+                      const target = pendingClaim.matches[0];
+                      setBusy(true);
+                      try {
+                        await join({ claimUserId: target.userId, claimName: pendingClaim.typedName });
+                        toast(`Signed back in as ${target.name}`);
+                      } catch (err) {
+                        toast((err as Error).message, "error");
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Yes, continue as {pendingClaim.matches[0].name}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-200">
+                    <h2 className="font-semibold text-ink-900">Welcome back?</h2>
+                    <p className="mt-0.5 text-xs text-ink-600">
+                      We found a few matching guests in this hangout. Pick yours to restore your availability and votes:
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {pendingClaim.matches.map((match) => (
+                      <Button
+                        key={match.userId}
+                        size="md"
+                        variant="secondary"
+                        className="w-full justify-start"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await join({ claimUserId: match.userId, claimName: pendingClaim.typedName });
+                            toast(`Signed back in as ${match.name}`);
+                          } catch (err) {
+                            toast((err as Error).message, "error");
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Avatar name={match.name} seed={match.userId} src={match.avatarUrl} size="xs" />
+                        Continue as {match.name}
+                      </Button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="font-medium text-ink-600 hover:text-ink-900"
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await join({ name: pendingClaim.typedName });
+                    } catch (err) {
+                      toast((err as Error).message, "error");
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  No, I&apos;m a different {pendingClaim.typedName}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="text-ink-500 hover:text-ink-800"
+                  onClick={() => setPendingClaim(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               <h2 className="font-semibold">Join this hangout</h2>
-              <p className="mb-4 text-sm text-ink-500">Sign in with Google or just type your name—no account required.</p>
+              <p className="mb-4 text-sm text-ink-500">
+                {data.googleEnabled
+                  ? "Sign in with Google so you never lose your session across browsers or phones, or join as a guest."
+                  : "Just type your name — no account required."}
+              </p>
               {data.googleEnabled && (
                 <>
                   <GoogleButton next={`/h/${h.id}`} join={h.id} className="w-full" />
@@ -859,7 +1041,18 @@ function JoinGate({ data, onJoined }: { data: HangoutDTO; onJoined: () => void }
                   </div>
                 </>
               )}
-              <NameForm cta="Join" submit={(name) => join(name)} autoFocus={!data.googleEnabled} />
+              <NameForm cta="Join" submit={handleGuestNameSubmit} autoFocus={!data.googleEnabled} />
+              {guestParticipants.length > 0 && (
+                <p className="mt-2.5 text-xs text-ink-400">
+                  Already joined in another browser? Enter the same name you used before to pick up where you left off.
+                </p>
+              )}
+              {googleNameHint && (
+                <div className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
+                  There&apos;s already a participant with that name using <b>Google Sign-In</b>. If that&apos;s you, click{" "}
+                  <b>Continue with Google</b> above. Otherwise click <b>Join</b> again to join as a separate guest.
+                </div>
+              )}
             </>
           )}
         </div>

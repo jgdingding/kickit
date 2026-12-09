@@ -290,7 +290,7 @@ export const userRestaurants = pgTable(
   (t) => [index("user_restaurants_user_idx").on(t.userId)],
 );
 
-/** Short-lived cache for external API calls (TMDB, SerpApi showtimes, Google Places). */
+/** Short-lived cache for external API calls (TMDB, Google Places). */
 export const apiCache = pgTable(
   "api_cache",
   {

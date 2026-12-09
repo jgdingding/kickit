@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { findBayAreaTheater } from "@/lib/movies-shared";
 import type { UnfurlResult } from "@/lib/types";
 import { todayLA } from "@/lib/time";
 import { cleanText, extractJsonLdEvents } from "@/lib/scrapers/util";
@@ -108,19 +109,39 @@ export type UrlHints = {
   title: string | null;
   location: string | null;
   date: string | null;
+  startTime: string | null;
   siteName: string | null;
   lat: number | null;
   lng: number | null;
   kind: "google_maps" | "movie" | null;
 };
 
+function parseFandangoSdate(raw: string | null): { date: string | null; startTime: string | null } {
+  if (!raw) return { date: null, startTime: null };
+  const s = raw.trim().replace(/\+/g, " ");
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{1,2}):(\d{2}))?/.exec(s);
+  if (!m) return { date: parseQueryDate(s), startTime: null };
+  const date = m[1];
+  const startTime = m[2] && m[3] ? `${m[2].padStart(2, "0")}:${m[3]}` : null;
+  return { date, startTime };
+}
+
 /**
  * Extracts structured details directly from well-known URL formats (Google Maps place URLs,
- * Regal / AMC / Cinemark / Alamo Drafthouse / Fandango / Letterboxd movie links).
+ * Regal / AMC / Cinemark / Alamo Drafthouse / Fandango / Roxie / Letterboxd movie links).
  * Works even when a site blocks bots or returns a JS-only shell.
  */
 export function extractDetailsFromUrl(rawUrl: string): UrlHints {
-  const empty: UrlHints = { title: null, location: null, date: null, siteName: null, lat: null, lng: null, kind: null };
+  const empty: UrlHints = {
+    title: null,
+    location: null,
+    date: null,
+    startTime: null,
+    siteName: null,
+    lat: null,
+    lng: null,
+    kind: null,
+  };
   let u: URL;
   try {
     u = new URL(rawUrl);
@@ -177,6 +198,7 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
       title: title || null,
       location,
       date: null,
+      startTime: null,
       siteName: "Google Maps",
       lat,
       lng,
@@ -198,6 +220,7 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
       title: slug ? slugToTitle(slug) : null,
       location: "Regal Cinemas",
       date: queryDate,
+      startTime: null,
       siteName: "Regal",
       lat: null,
       lng: null,
@@ -211,10 +234,12 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
     const slug = m ? m[1].replace(/-\d{4,}$/, "") : null;
     const pathDate = /\/(\d{4}-\d{2}-\d{2})(?:\/|$)/.exec(path)?.[1] ?? null;
     const theaterSlug = /\/movie-theatres\/[^/]+\/([^/]+)/i.exec(path)?.[1];
+    const theaterTitle = theaterSlug ? slugToTitle(theaterSlug) : null;
     return {
       title: slug ? slugToTitle(slug) : null,
-      location: theaterSlug ? slugToTitle(theaterSlug) : "AMC Theatres",
+      location: (theaterTitle ? findBayAreaTheater(theaterTitle)?.name ?? theaterTitle : null) ?? "AMC Theatres",
       date: queryDate ?? pathDate,
+      startTime: null,
       siteName: "AMC Theatres",
       lat: null,
       lng: null,
@@ -230,6 +255,7 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
       title: slug ? slugToTitle(slug) : null,
       location: "Cinemark",
       date: queryDate,
+      startTime: null,
       siteName: "Cinemark",
       lat: null,
       lng: null,
@@ -246,6 +272,7 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
       title: slug ? slugToTitle(slug) : null,
       location: isSf ? "Alamo Drafthouse New Mission" : "Alamo Drafthouse",
       date: queryDate,
+      startTime: null,
       siteName: "Alamo Drafthouse",
       lat: null,
       lng: null,
@@ -253,14 +280,35 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
     };
   }
 
-  // Fandango: /dune-part-two-2024-230720/movie-overview
-  if (/(?:^|\.)fandango\.com$/i.test(host)) {
-    const m = /^\/([^/]+)\/(?:movie-overview|movie-times)/i.exec(path);
-    const slug = m ? m[1].replace(/-\d{5,}$/, "").replace(/-(?:19|20)\d{2}$/, "") : null;
+  // Roxie Theater (SF indie): /film/some-movie-title/
+  if (/(?:^|\.)roxie\.com$/i.test(host)) {
+    const m = /\/film\/([^/]+)/i.exec(path);
     return {
-      title: slug ? slugToTitle(slug) : null,
-      location: null,
+      title: m ? slugToTitle(m[1]) : null,
+      location: "Roxie Theater",
       date: queryDate,
+      startTime: null,
+      siteName: "Roxie Theater",
+      lat: null,
+      lng: null,
+      kind: "movie",
+    };
+  }
+
+  // Fandango: movie pages (/dune-part-two-2024-230720/movie-overview), theater pages
+  // (/amc-metreon-16-aaecw/theater-page), or ticket links (?sdate=2026-12-12+19:30)
+  if (/(?:^|\.)fandango\.com$/i.test(host)) {
+    const sdate = parseFandangoSdate(u.searchParams.get("sdate"));
+    const movieMatch = /^\/([^/]+)\/(?:movie-overview|movie-times)/i.exec(path);
+    const movieSlug = movieMatch ? movieMatch[1].replace(/-\d{5,}$/, "").replace(/-(?:19|20)\d{2}$/, "") : null;
+    const theaterMatch = /^\/([^/]+)\/theater-page/i.exec(path);
+    const rawTheater = theaterMatch ? slugToTitle(theaterMatch[1].replace(/-[a-z]{5}$/i, "")) : null;
+    const matchedTheater = rawTheater ? findBayAreaTheater(rawTheater)?.name ?? rawTheater : null;
+    return {
+      title: movieSlug ? slugToTitle(movieSlug) : null,
+      location: matchedTheater,
+      date: sdate.date ?? queryDate,
+      startTime: sdate.startTime,
       siteName: "Fandango",
       lat: null,
       lng: null,
@@ -275,6 +323,7 @@ export function extractDetailsFromUrl(rawUrl: string): UrlHints {
       title: m ? slugToTitle(m[1]) : null,
       location: null,
       date: null,
+      startTime: null,
       siteName: "Letterboxd",
       lat: null,
       lng: null,
@@ -591,6 +640,7 @@ export function parseUnfurlHtml(html: string, url: string, refDate = todayLA()):
   result.title ??= urlHints.title;
   result.location ??= urlHints.location;
   result.date ??= urlHints.date;
+  result.startTime ??= urlHints.startTime;
 
   if (rawCaptionForExtraction) {
     const guessed = extractDetailsFromText(rawCaptionForExtraction, refDate);
@@ -657,6 +707,10 @@ async function enrichFromHints(result: UnfurlResult, hints: UrlHints): Promise<U
         if (top) {
           result.title = top.title;
           result.imageUrl ??= top.posterUrl;
+          result.runtimeMin = top.runtimeMin ?? result.runtimeMin ?? null;
+          result.tmdbId = top.tmdbId;
+          result.rating = top.rating;
+          result.year = top.year;
           const bits = [top.year ? String(top.year) : null, top.runtimeMin ? `${top.runtimeMin} min` : null, top.rating ? `★ ${top.rating}` : null]
             .filter(Boolean)
             .join(" · ");
@@ -723,7 +777,7 @@ export async function unfurl(url: string): Promise<UnfurlResult & { note?: strin
       imageUrl: null,
       location: hints.location,
       date: hints.date,
-      startTime: null,
+      startTime: hints.startTime,
       endTime: null,
       priceText: null,
       isFree: null,
@@ -742,7 +796,7 @@ export async function unfurl(url: string): Promise<UnfurlResult & { note?: strin
       note: "This site blocks full page previews, so we pulled the movie & date from the link. Fill in any missing details below.",
     };
   }
-  if (!best.title && !best.description && !best.imageUrl) {
+  if (!best.title && !best.description && !best.imageUrl && !best.location && !best.date) {
     throw new Error("Couldn't read that page");
   }
   return best;

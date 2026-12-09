@@ -5,7 +5,7 @@ import { getDb, schema } from "@/db";
 import { HttpError } from "@/lib/api";
 import { isGoogleEnabled, type CurrentUser } from "@/lib/auth";
 import { normalizeMealType, normalizeModules } from "@/lib/modules";
-import { isSerpApiEnabled, isTmdbEnabled } from "@/lib/movies";
+import { isTmdbEnabled } from "@/lib/movies";
 import { isGooglePlacesEnabled } from "@/lib/restaurants";
 import type { BoardGameDTO, HangoutDTO, HangoutSummary, LibraryItemDTO, OptionDTO, UserRestaurantDTO } from "@/lib/types";
 
@@ -96,6 +96,7 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
       userId: participants.userId,
       name: users.name,
       avatarUrl: users.avatarUrl,
+      googleSub: users.googleSub,
       availability: participants.availability,
       respondedAt: participants.respondedAt,
       joinedAt: participants.joinedAt,
@@ -246,6 +247,7 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
       availability: p.availability ?? [],
       respondedAt: p.respondedAt ? p.respondedAt.toISOString() : null,
       isHost: p.userId === h.hostId,
+      isGuest: !p.googleSub,
     })),
     options: optionDTOs,
     groupLibrary,
@@ -254,7 +256,6 @@ export async function getHangoutState(id: string, user: CurrentUser | null): Pro
     googleEnabled: isGoogleEnabled(),
     features: {
       tmdbEnabled: isTmdbEnabled(),
-      serpApiEnabled: isSerpApiEnabled(),
       googlePlacesEnabled: isGooglePlacesEnabled(),
     },
     me: user

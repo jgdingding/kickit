@@ -98,6 +98,33 @@ Tickets for fro-yo will be honored from 12-3pm and from 3-4:30pm no tickets are 
       date: "2026-12-12",
       kind: "movie",
     });
+
+    const fandangoMovie = extractDetailsFromUrl(
+      "https://www.fandango.com/sinners-2025-237645/movie-overview?date=2026-12-12",
+    );
+    expect(fandangoMovie).toMatchObject({
+      title: "Sinners",
+      date: "2026-12-12",
+      kind: "movie",
+    });
+
+    const fandangoTheater = extractDetailsFromUrl(
+      "https://www.fandango.com/amc-metreon-16-aaecw/theater-page?sdate=2026-12-12+19:30",
+    );
+    expect(fandangoTheater).toMatchObject({
+      title: null,
+      location: "AMC Metreon 16",
+      date: "2026-12-12",
+      startTime: "19:30",
+      kind: "movie",
+    });
+
+    const roxie = extractDetailsFromUrl("https://roxie.com/film/anora/");
+    expect(roxie).toMatchObject({
+      title: "Anora",
+      location: "Roxie Theater",
+      kind: "movie",
+    });
   });
 
   it("parses schema.org Restaurant JSON-LD from restaurant websites", () => {

@@ -1,6 +1,7 @@
 import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { isAdminUser } from "@/lib/admin";
 import { handle, HttpError, json, parseBody } from "@/lib/api";
 import { clearAuthCookie, createUser, getCurrentUser, isGoogleEnabled } from "@/lib/auth";
 import { isBggApiEnabled } from "@/lib/bgg";
@@ -10,7 +11,8 @@ export const GET = handle(async () => {
   const googleEnabled = isGoogleEnabled();
   const bggApiEnabled = isBggApiEnabled();
   const user = await getCurrentUser();
-  if (!user) return json<MeDTO>({ user: null, library: [], boardGames: [], restaurants: [], googleEnabled, bggApiEnabled });
+  if (!user) return json<MeDTO>({ user: null, library: [], boardGames: [], restaurants: [], googleEnabled, bggApiEnabled, isAdmin: false });
+  const isAdmin = isAdminUser(user);
   const db = await getDb();
   const [library, boardGames, restaurants] = await Promise.all([
     db
@@ -64,7 +66,7 @@ export const GET = handle(async () => {
       .where(eq(schema.userRestaurants.userId, user.id))
       .orderBy(desc(schema.userRestaurants.rating), asc(schema.userRestaurants.name)),
   ]);
-  return json<MeDTO>({ user, library, boardGames, restaurants, googleEnabled, bggApiEnabled });
+  return json<MeDTO>({ user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, isAdmin });
 });
 
 const NameBody = z.object({ name: z.string().trim().min(1).max(40) });

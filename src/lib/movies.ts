@@ -1,26 +1,11 @@
 import "server-only";
-import { checkQuota, getCached, incrementMonthlyUsage, setCached } from "@/lib/api-cache";
-import {
-  findBayAreaTheater,
-  parseSerpApiShowtimes,
-  type MovieItem,
-  type SerpShowtimeEntry,
-  type ShowtimeSlot,
-} from "@/lib/movies-shared";
+import { getCached, setCached } from "@/lib/api-cache";
+import type { MovieItem } from "@/lib/movies-shared";
 
 export * from "@/lib/movies-shared";
 
 export function isTmdbEnabled(): boolean {
   return Boolean(process.env.TMDB_API_KEY?.trim());
-}
-
-export function isSerpApiEnabled(): boolean {
-  return Boolean(process.env.SERPAPI_API_KEY?.trim());
-}
-
-export function getSerpApiMonthlyLimit(): number {
-  const parsed = Number.parseInt(process.env.SERPAPI_MONTHLY_LIMIT ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 90;
 }
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -122,101 +107,4 @@ export async function searchTmdbMovies(query: string): Promise<{ configured: boo
 
   await setCached(cacheKey, "tmdb", enriched, 6 * 3600);
   return { configured: true, cached: false, movies: enriched };
-}
-
-export async function getShowtimes(params: {
-  theater?: string;
-  movie?: string;
-  date: string;
-}): Promise<{
-  configured: boolean;
-  cached: boolean;
-  quotaExceeded: boolean;
-  usage?: { used: number; limit: number };
-  showtimes: ShowtimeSlot[];
-}> {
-  if (!isSerpApiEnabled()) {
-    return { configured: false, cached: false, quotaExceeded: false, showtimes: [] };
-  }
-
-  const theater = params.theater?.trim() || "";
-  const movie = params.movie?.trim() || "";
-  if (!theater && !movie) {
-    return { configured: true, cached: false, quotaExceeded: false, showtimes: [] };
-  }
-
-  // Cache the full multi-day SerpApi payload per (movie, theater) for 24 hours so
-  // switching between Friday/Saturday/Sunday uses only 1 SerpApi call total.
-  const cacheKey = `serpapi:showtimes:v2:${movie.toLowerCase()}|${theater.toLowerCase()}`;
-  const limit = getSerpApiMonthlyLimit();
-  const quota = await checkQuota("serpapi", limit);
-
-  const cachedEntries = await getCached<SerpShowtimeEntry[]>(cacheKey);
-  if (cachedEntries) {
-    const slots = parseSerpApiShowtimes(
-      { showtimes: cachedEntries },
-      { targetDate: params.date, fallbackMovie: movie || undefined, fallbackTheater: theater || undefined },
-    );
-    return { configured: true, cached: true, quotaExceeded: false, usage: { used: quota.used, limit }, showtimes: slots };
-  }
-
-  // If searching for a specific movie at a theater whose full schedule is already cached, reuse it (0 API calls).
-  if (movie && theater) {
-    const theaterEntries = await getCached<SerpShowtimeEntry[]>(`serpapi:showtimes:v2:|${theater.toLowerCase()}`);
-    if (theaterEntries) {
-      const needle = movie.toLowerCase();
-      const slots = parseSerpApiShowtimes(
-        { showtimes: theaterEntries },
-        { targetDate: params.date, fallbackTheater: theater },
-      ).filter((s) => s.movieTitle.toLowerCase().includes(needle));
-      if (slots.length) {
-        return { configured: true, cached: true, quotaExceeded: false, usage: { used: quota.used, limit }, showtimes: slots };
-      }
-    }
-  }
-
-  if (!quota.allowed) {
-    return {
-      configured: true,
-      cached: false,
-      quotaExceeded: true,
-      usage: { used: quota.used, limit },
-      showtimes: [],
-    };
-  }
-
-  const queryParts = [movie, theater, "showtimes"].filter(Boolean);
-  const theaterInfo = theater ? findBayAreaTheater(theater) : null;
-  const location = theaterInfo ? `${theaterInfo.city}, California, United States` : "San Francisco, California, United States";
-
-  const qs = new URLSearchParams({
-    engine: "google",
-    q: queryParts.join(" "),
-    location,
-    hl: "en",
-    gl: "us",
-    api_key: process.env.SERPAPI_API_KEY!.trim(),
-  });
-
-  const res = await fetch(`https://serpapi.com/search.json?${qs}`, {
-    signal: AbortSignal.timeout(15_000),
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new Error(`SerpApi returned ${res.status}`);
-  }
-  const used = await incrementMonthlyUsage("serpapi");
-  const json = (await res.json()) as { showtimes?: SerpShowtimeEntry[]; error?: string };
-  if (json.error) {
-    throw new Error(`SerpApi: ${json.error}`);
-  }
-
-  const rawEntries = json.showtimes ?? [];
-  await setCached(cacheKey, "serpapi", rawEntries, 24 * 3600);
-
-  const slots = parseSerpApiShowtimes(
-    { showtimes: rawEntries },
-    { targetDate: params.date, fallbackMovie: movie || undefined, fallbackTheater: theater || undefined },
-  );
-  return { configured: true, cached: false, quotaExceeded: false, usage: { used, limit }, showtimes: slots };
 }

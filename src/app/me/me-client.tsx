@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowLeftRight, Camera, Check, Link2, LogOut, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeftRight, Camera, Check, Link2, LogOut, Pencil, Plus, Shield, Trash2, Upload, X } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyedMutator } from "swr";
@@ -18,7 +19,7 @@ import { MyHangoutsSection } from "./hangouts-section";
 import { RestaurantsSection } from "./restaurants-section";
 
 export function MeClient() {
-  const { me, user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, error, isLoading, mutate } = useMe();
+  const { me, user, library, boardGames, restaurants, googleEnabled, bggApiEnabled, isAdmin, error, isLoading, mutate } = useMe();
   const params = useSearchParams();
   const toast = useToast();
 
@@ -88,6 +89,7 @@ export function MeClient() {
       restaurants={restaurants}
       googleEnabled={googleEnabled}
       bggApiEnabled={bggApiEnabled}
+      isAdmin={isAdmin}
       mutate={mutate}
       toast={toast}
       welcomeBack={params.get("welcome") === "back"}
@@ -103,6 +105,7 @@ function Profile({
   restaurants,
   googleEnabled,
   bggApiEnabled,
+  isAdmin,
   mutate,
   toast,
   welcomeBack,
@@ -114,6 +117,7 @@ function Profile({
   restaurants: UserRestaurantDTO[];
   googleEnabled: boolean;
   bggApiEnabled: boolean;
+  isAdmin: boolean;
   mutate: KeyedMutator<MeDTO>;
   toast: ReturnType<typeof useToast>;
   welcomeBack: boolean;
@@ -478,6 +482,15 @@ function Profile({
                 <Pencil className="size-4" />
               </button>
               {user.hasGoogle && <Badge tone="green">Google</Badge>}
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700 transition hover:bg-brand-100"
+                >
+                  <Shield className="size-3" />
+                  Admin
+                </Link>
+              )}
             </h1>
             <p className="text-sm text-ink-500">
               {user.email ? `${user.email} · ` : ""}

@@ -1,39 +1,40 @@
 "use client";
 
 import clsx from "clsx";
-import { Check, Clock, Film, MapPin, Plus, Search, Star, Ticket } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Check, Clock, ExternalLink, Film, Info, Plus, Search, Sparkles, Star, Ticket, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { Badge, Button, Chip, Field, Input, Modal, Select, useToast } from "@/components/ui";
 import { api, fetcher } from "@/lib/client";
 import {
   addMinutesToTime,
   BAY_AREA_THEATERS,
+  fandangoShowtimesUrl,
   findBayAreaTheater,
+  googleShowtimesUrl,
+  resolveTheaterZip,
   type MovieItem,
-  type ShowtimeSlot,
 } from "@/lib/movies-shared";
 import { dateRange, formatDate, formatTime } from "@/lib/time";
-import type { HangoutDTO, OptionDTO } from "@/lib/types";
+import type { HangoutDTO, OptionDTO, UnfurlResult } from "@/lib/types";
 import type { OptionActions } from "./what-tab";
 
 type NowPlayingRes = {
   configured: boolean;
   cached: boolean;
   movies: MovieItem[];
-  serpApiEnabled: boolean;
-  serpApiUsage?: { used: number; limit: number };
-};
-
-type ShowtimesRes = {
-  configured: boolean;
-  cached: boolean;
-  quotaExceeded: boolean;
-  usage?: { used: number; limit: number };
-  showtimes: ShowtimeSlot[];
 };
 
 const THEATER_AREAS = ["San Francisco", "East Bay", "Peninsula", "South Bay", "North Bay"] as const;
+
+const QUICK_SHOWTIMES = [
+  { value: "16:30", label: "4:30 PM" },
+  { value: "18:30", label: "6:30 PM" },
+  { value: "19:00", label: "7:00 PM" },
+  { value: "19:30", label: "7:30 PM" },
+  { value: "20:00", label: "8:00 PM" },
+  { value: "21:00", label: "9:00 PM" },
+] as const;
 
 export function PreferredTheatersModal({
   open,
@@ -163,29 +164,31 @@ export function AddMovieModal({
   const toast = useToast();
   const h = data.hangout;
   const days = useMemo(() => dateRange(h.startDate, h.endDate), [h.startDate, h.endDate]);
-  const [tab, setTab] = useState<"movies" | "showtimes" | "manual">(data.features.tmdbEnabled ? "movies" : "manual");
+  const [tab, setTab] = useState<"movies" | "showtime">(data.features.tmdbEnabled ? "movies" : "showtime");
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<MovieItem[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  // Showtimes tab state
-  const [stDate, setStDate] = useState(days[0] ?? h.startDate);
-  const [stTheater, setStTheater] = useState(h.preferredTheaters[0] ?? BAY_AREA_THEATERS[0].name);
-  const [stMovie, setStMovie] = useState<MovieItem | null>(null);
-  const [stMovieText, setStMovieText] = useState("");
-  const [stBusy, setStBusy] = useState(false);
-  const [stRes, setStRes] = useState<ShowtimesRes | null>(null);
-  const [stError, setStError] = useState<string | null>(null);
-
-  // Manual movie/showtime state
+  // Showtime & add form state (pre-filled when clicking "+ Add showtime" on a TMDB movie card)
+  const [selectedMovie, setSelectedMovie] = useState<MovieItem | null>(null);
   const [mTitle, setMTitle] = useState("");
   const [mTheater, setMTheater] = useState(h.preferredTheaters[0] ?? "");
   const [mDate, setMDate] = useState(days[0] ?? h.startDate);
   const [mStart, setMStart] = useState("19:30");
   const [mRuntime, setMRuntime] = useState("120");
+  const [runtimeSource, setRuntimeSource] = useState<"default" | "tmdb" | "manual">("default");
   const [mFormat, setMFormat] = useState("Standard");
   const [mUrl, setMUrl] = useState("");
   const [mIncludeTime, setMIncludeTime] = useState(true);
+  const [fetchingLink, setFetchingLink] = useState(false);
+  const [fetchNote, setFetchNote] = useState<string | null>(null);
+  const [fetchedImageUrl, setFetchedImageUrl] = useState<string | null>(null);
+  const [fetchedDescription, setFetchedDescription] = useState<string | null>(null);
+  const [fetchedTmdb, setFetchedTmdb] = useState<{
+    tmdbId: number | null;
+    rating: number | null;
+    year: number | null;
+  } | null>(null);
 
   const { data: nowPlaying, isLoading: loadingNowPlaying } = useSWR<NowPlayingRes>(
     open ? "/api/movies/now-playing" : null,
@@ -193,11 +196,52 @@ export function AddMovieModal({
     { revalidateOnFocus: false },
   );
 
+  // Auto-populate runtime (and poster/metadata) from TMDB as the user types a movie title.
+  useEffect(() => {
+    if (!open || tab !== "showtime" || runtimeSource === "manual" || selectedMovie) return;
+    const trimmed = mTitle.trim();
+    if (trimmed.length < 3) return;
+    const norm = trimmed.toLowerCase();
+    let cancelled = false;
+
+    const timer = setTimeout(() => {
+      const localMatch = (nowPlaying?.movies ?? []).find((m) => m.title.toLowerCase() === norm);
+      if (localMatch) {
+        if (localMatch.runtimeMin) {
+          setMRuntime(String(localMatch.runtimeMin));
+          setRuntimeSource("tmdb");
+        }
+        setSelectedMovie(localMatch);
+        return;
+      }
+
+      if (!data.features.tmdbEnabled) return;
+      void api<{ movies: MovieItem[] }>("GET", `/api/movies/search?q=${encodeURIComponent(trimmed)}`)
+        .then((res) => {
+          if (cancelled) return;
+          const top =
+            res.movies.find((m) => m.title.toLowerCase() === norm) ??
+            res.movies.find((m) => m.runtimeMin && m.title.toLowerCase().includes(norm)) ??
+            null;
+          if (top?.runtimeMin) {
+            setMRuntime(String(top.runtimeMin));
+            setRuntimeSource("tmdb");
+            setSelectedMovie(top);
+          }
+        })
+        .catch(() => {});
+    }, 550);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, tab, mTitle, runtimeSource, selectedMovie, nowPlaying?.movies, data.features.tmdbEnabled]);
+
   const meId = data.me!.id;
   const isHost = data.me!.isHost;
   const canRemove = (o: OptionDTO) => o.addedBy === meId || isHost;
 
-  // Match existing movie options by title (+ optional date/time/theater for showtime slots)
   const existingMovieOnly = useMemo(() => {
     const map = new Map<string, OptionDTO>();
     for (const o of data.options) {
@@ -206,16 +250,16 @@ export function AddMovieModal({
     return map;
   }, [data.options]);
 
-  const existingShowtime = useMemo(() => {
-    const map = new Map<string, OptionDTO>();
-    for (const o of data.options) {
-      if (o.module === "movies" && o.startTime) {
-        const key = `${o.title.toLowerCase()}|${o.date ?? ""}|${o.startTime}|${(o.location ?? "").toLowerCase()}`;
-        map.set(key, o);
-      }
-    }
-    return map;
-  }, [data.options]);
+  const addedShowtimesForCurrentTitle = useMemo(() => {
+    const needle = mTitle.trim().toLowerCase();
+    if (!needle) return [];
+    return data.options.filter(
+      (o) =>
+        o.module === "movies" &&
+        Boolean(o.startTime) &&
+        (o.title.toLowerCase() === needle || o.title.toLowerCase().startsWith(`${needle} (`)),
+    );
+  }, [data.options, mTitle]);
 
   const runSearch = async () => {
     const q = query.trim();
@@ -264,110 +308,164 @@ export function AddMovieModal({
     toast(`Added ${m.title} 🎬`);
   };
 
-  const openShowtimesForMovie = (m: MovieItem) => {
-    setStMovie(m);
-    setStMovieText(m.title);
-    setStRes(null);
-    setStError(null);
-    setTab("showtimes");
+  const openShowtimeFormForMovie = (m: MovieItem) => {
+    setSelectedMovie(m);
+    setMTitle(m.title);
+    if (m.runtimeMin) {
+      setMRuntime(String(m.runtimeMin));
+      setRuntimeSource("tmdb");
+    } else {
+      setMRuntime("120");
+      setRuntimeSource("default");
+    }
+    setMIncludeTime(true);
+    setMUrl("");
+    setFetchNote(null);
+    setFetchedImageUrl(null);
+    setFetchedDescription(null);
+    setFetchedTmdb(null);
+    setTab("showtime");
   };
 
-  const fetchShowtimes = async () => {
-    setStBusy(true);
-    setStError(null);
+  const unfurlMovieLink = async (targetUrl?: string) => {
+    const raw = (targetUrl ?? mUrl).trim();
+    if (!raw) return;
+    setFetchingLink(true);
+    setFetchNote(null);
     try {
-      const qs = new URLSearchParams({ date: stDate });
-      if (stTheater.trim()) qs.set("theater", stTheater.trim());
-      if (stMovieText.trim()) qs.set("movie", stMovieText.trim());
-      const res = await api<ShowtimesRes>("GET", `/api/movies/showtimes?${qs}`);
-      setStRes(res);
-    } catch (err) {
-      setStError((err as Error).message);
-    } finally {
-      setStBusy(false);
-    }
-  };
+      const r = await api<Partial<UnfurlResult> & { error?: string; note?: string }>("POST", "/api/unfurl", { url: raw });
+      if (r.error) setFetchNote(r.error);
+      else if (r.note) setFetchNote(r.note);
 
-  const toggleShowtimeSlot = (slot: ShowtimeSlot) => {
-    const title = slot.format && slot.format.toLowerCase() !== "standard" ? `${slot.movieTitle} (${slot.format})` : slot.movieTitle;
-    const key = `${title.toLowerCase()}|${slot.date}|${slot.startTime}|${slot.theater.toLowerCase()}`;
-    const existing = existingShowtime.get(key);
-    if (existing) {
-      if (canRemove(existing)) {
-        actions.removeOption(existing);
-        toast(`Removed ${slot.movieTitle} at ${formatTime(slot.startTime)}`);
+      if (r.title) {
+        setMTitle(r.title);
+        if (selectedMovie && selectedMovie.title.toLowerCase() !== r.title.toLowerCase()) {
+          setSelectedMovie(null);
+        }
       }
-      return;
-    }
-    const matchedMovie =
-      (stMovie && stMovie.title.toLowerCase() === slot.movieTitle.toLowerCase() ? stMovie : null) ??
-      (nowPlaying?.movies ?? []).find((m) => m.title.toLowerCase() === slot.movieTitle.toLowerCase()) ??
-      null;
-    const runtime = matchedMovie?.runtimeMin ?? 120;
-    const theaterInfo = findBayAreaTheater(slot.theater);
+      if (r.location) {
+        const matchedTheater = findBayAreaTheater(r.location);
+        setMTheater(matchedTheater?.name ?? r.location);
+      }
+      if (r.date) {
+        setMDate(r.date);
+      }
+      if (r.startTime) {
+        setMStart(r.startTime);
+        setMIncludeTime(true);
+      }
+      const combinedText = `${r.title ?? ""} ${r.description ?? ""}`;
+      if (/\bimax\b/i.test(combinedText)) setMFormat("IMAX");
+      else if (/\bdolby\b/i.test(combinedText)) setMFormat("Dolby");
+      else if (/\b(?:35mm|70mm)\b/i.test(combinedText)) setMFormat("35mm");
+      else if (/\b3d\b/i.test(combinedText)) setMFormat("3D");
 
-    actions.addOption({
-      type: "movie",
-      module: "movies",
-      title,
-      emoji: "🎬",
-      description: matchedMovie?.overview?.slice(0, 300) ?? null,
-      imageUrl: matchedMovie?.posterUrl ?? null,
-      url: matchedMovie?.url ?? null,
-      location: slot.theater,
-      date: slot.date,
-      startTime: slot.startTime,
-      endTime: addMinutesToTime(slot.startTime, runtime),
-      metadata: {
-        tmdbId: matchedMovie?.tmdbId ?? null,
-        runtimeMin: runtime,
-        theater: slot.theater,
-        format: slot.format,
-        rating: matchedMovie?.rating ?? null,
-        year: matchedMovie?.year ?? null,
-        lat: theaterInfo?.lat ?? null,
-        lng: theaterInfo?.lng ?? null,
-      },
-    });
-    toast(`Added ${slot.movieTitle} · ${formatTime(slot.startTime)} at ${slot.theater}`);
+      if (r.runtimeMin && r.runtimeMin >= 30 && r.runtimeMin <= 360) {
+        setMRuntime(String(r.runtimeMin));
+        setRuntimeSource("tmdb");
+      } else {
+        const rtMatch = /\b(\d{2,3})\s*min\b/i.exec(r.description ?? "");
+        if (rtMatch) {
+          const mins = Number.parseInt(rtMatch[1], 10);
+          if (mins >= 45 && mins <= 300) {
+            setMRuntime(String(mins));
+            setRuntimeSource("tmdb");
+          }
+        }
+      }
+      if (r.tmdbId || r.rating != null || r.year != null) {
+        setFetchedTmdb({
+          tmdbId: r.tmdbId ?? null,
+          rating: r.rating ?? null,
+          year: r.year ?? null,
+        });
+      }
+      if (r.imageUrl) setFetchedImageUrl(r.imageUrl);
+      if (r.description) setFetchedDescription(r.description);
+
+      if (!r.error && !r.note && !r.title && !r.location && !r.date) {
+        setFetchNote("Couldn't pull details from that link — fill in the fields below.");
+      }
+    } catch (err) {
+      setFetchNote((err as Error).message);
+    } finally {
+      setFetchingLink(false);
+    }
   };
 
-  const addManualMovie = (e: React.FormEvent) => {
+  const addShowtimeOrMovie = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mTitle.trim()) return;
-    const runtime = Math.max(30, Number.parseInt(mRuntime, 10) || 120);
-    const title = mFormat && mFormat !== "Standard" ? `${mTitle.trim()} (${mFormat})` : mTitle.trim();
-    const theaterInfo = mTheater.trim() ? findBayAreaTheater(mTheater.trim()) : null;
+    const cleanTitle = mTitle.trim();
+    if (!cleanTitle) return;
+
+    const matchedMovie =
+      (selectedMovie && selectedMovie.title.toLowerCase() === cleanTitle.toLowerCase() ? selectedMovie : null) ??
+      (nowPlaying?.movies ?? []).find((m) => m.title.toLowerCase() === cleanTitle.toLowerCase()) ??
+      null;
+
+    const runtime = Math.max(30, Number.parseInt(mRuntime, 10) || matchedMovie?.runtimeMin || 120);
+    const title = mFormat && mFormat !== "Standard" ? `${cleanTitle} (${mFormat})` : cleanTitle;
+    const theaterName = mTheater.trim() || null;
+    const theaterInfo = theaterName ? findBayAreaTheater(theaterName) : null;
+
     actions.addOption({
       type: "movie",
       module: "movies",
       title,
       emoji: "🎬",
-      location: mTheater.trim() || null,
-      url: mUrl.trim() || null,
+      description: matchedMovie?.overview?.slice(0, 300) ?? fetchedDescription?.slice(0, 300) ?? null,
+      imageUrl: matchedMovie?.posterUrl ?? fetchedImageUrl ?? null,
+      location: theaterName,
+      url: mUrl.trim() || matchedMovie?.url || null,
       date: mIncludeTime ? mDate : null,
       startTime: mIncludeTime ? mStart : null,
       endTime: mIncludeTime && mStart ? addMinutesToTime(mStart, runtime) : null,
       metadata: {
+        tmdbId: matchedMovie?.tmdbId ?? fetchedTmdb?.tmdbId ?? null,
         runtimeMin: runtime,
-        theater: mTheater.trim() || null,
+        theater: theaterName,
         format: mFormat !== "Standard" ? mFormat : null,
+        rating: matchedMovie?.rating ?? fetchedTmdb?.rating ?? null,
+        year: matchedMovie?.year ?? fetchedTmdb?.year ?? null,
         lat: theaterInfo?.lat ?? null,
         lng: theaterInfo?.lng ?? null,
       },
     });
-    toast(`Added ${title} 🎬`);
-    setMTitle("");
-    setMUrl("");
-    onClose();
+
+    if (mIncludeTime && mStart) {
+      toast(`Added ${title} · ${formatTime(mStart)}${theaterName ? ` at ${theaterName}` : ""} 🎬`);
+    } else {
+      toast(`Added ${title} 🎬`);
+      setSelectedMovie(null);
+      setMTitle("");
+      setMUrl("");
+      setMRuntime("120");
+      setRuntimeSource("default");
+      setFetchNote(null);
+      setFetchedImageUrl(null);
+      setFetchedDescription(null);
+      setFetchedTmdb(null);
+      onClose();
+    }
   };
 
   const moviesList = searchResults ?? nowPlaying?.movies ?? [];
+  const isSearchingAll = searchResults !== null;
   const theaterChoices = useMemo(() => {
     const pref = h.preferredTheaters;
     const rest = BAY_AREA_THEATERS.map((t) => t.name).filter((n) => !pref.includes(n));
     return [...pref, ...rest];
   }, [h.preferredTheaters]);
+
+  const googleUrl = googleShowtimesUrl({
+    movie: mTitle.trim() || null,
+    theater: mTheater.trim() || null,
+    date: mDate,
+  });
+  const theaterZip = resolveTheaterZip(mTheater.trim() || null);
+  const fandangoUrl = fandangoShowtimesUrl({
+    theater: mTheater.trim() || null,
+  });
 
   return (
     <Modal open={open} onClose={onClose} title="Add movies & showtimes">
@@ -377,8 +475,7 @@ export function AddMovieModal({
           {(
             [
               ["movies", "In theaters"],
-              ["showtimes", "Showtimes"],
-              ["manual", "Manual entry"],
+              ["showtime", "Showtimes & add"],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -401,48 +498,88 @@ export function AddMovieModal({
             {nowPlaying && !nowPlaying.configured && (
               <div className="rounded-xl bg-amber-50 p-3.5 text-xs text-amber-900">
                 <b>TMDB catalog not configured yet.</b> Add a free{" "}
-                <code className="rounded bg-amber-100 px-1">TMDB_API_KEY</code> to <code className="rounded bg-amber-100 px-1">.env.local</code>{" "}
-                to browse live Now Playing movies with posters and runtimes. You can use{" "}
-                <button type="button" onClick={() => setTab("manual")} className="font-semibold underline">
-                  Manual entry
+                <code className="rounded bg-amber-100 px-1">TMDB_API_KEY</code> to{" "}
+                <code className="rounded bg-amber-100 px-1">.env.local</code> to browse live Now Playing movies with posters and runtimes. You can use{" "}
+                <button type="button" onClick={() => setTab("showtime")} className="font-semibold underline">
+                  Showtimes &amp; add
                 </button>{" "}
                 right away.
               </div>
             )}
 
             {nowPlaying?.configured && (
-              <form
-                className="flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runSearch();
-                }}
-              >
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
-                  <Input
-                    value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      if (!e.target.value.trim()) setSearchResults(null);
-                    }}
-                    placeholder="Search any movie…"
-                    className="pl-9"
-                  />
-                </div>
-                <Button type="submit" variant="secondary" loading={searching}>
-                  Search
-                </Button>
-              </form>
+              <>
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runSearch();
+                  }}
+                >
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-400" />
+                    <Input
+                      value={query}
+                      onChange={(e) => {
+                        setQuery(e.target.value);
+                        if (!e.target.value.trim()) setSearchResults(null);
+                      }}
+                      placeholder="Search any movie on TMDB…"
+                      className="pl-9"
+                    />
+                  </div>
+                  <Button type="submit" variant="secondary" loading={searching}>
+                    Search
+                  </Button>
+                </form>
+
+                {/* Source clarity banner: Now playing vs All TMDB catalog */}
+                {isSearchingAll ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200/70">
+                    <span className="flex items-start gap-1.5">
+                      <Info className="mt-0.5 size-3.5 shrink-0" />
+                      <span>
+                        <b>Searching all TMDB movies</b> — includes older, upcoming, and streaming titles (not just movies in theaters).
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery("");
+                        setSearchResults(null);
+                      }}
+                      className="shrink-0 font-semibold text-amber-950 underline underline-offset-2"
+                    >
+                      Back to in theaters
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-1.5 rounded-xl bg-ink-50 px-3 py-2 text-xs text-ink-600 ring-1 ring-ink-200/60">
+                    <Info className="mt-0.5 size-3.5 shrink-0 text-ink-400" />
+                    <span>
+                      <b className="text-ink-800">Now playing in US theaters (TMDB)</b> — includes limited &amp; indie releases. Local Bay Area showtimes vary by theater.
+                    </span>
+                  </div>
+                )}
+              </>
             )}
 
             {loadingNowPlaying && <p className="py-6 text-center text-sm text-ink-400">Loading movies in theaters…</p>}
 
+            {!loadingNowPlaying && isSearchingAll && moviesList.length === 0 && (
+              <p className="py-6 text-center text-sm text-ink-500">No movies matched &ldquo;{query.trim()}&rdquo;.</p>
+            )}
+
             {!loadingNowPlaying && moviesList.length > 0 && (
-              <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-0.5">
+              <div className="max-h-[400px] space-y-2.5 overflow-y-auto pr-0.5">
                 {moviesList.map((m) => {
                   const existing = existingMovieOnly.get(m.title.toLowerCase());
                   const removable = Boolean(existing && canRemove(existing));
+                  const movieGoogleUrl = googleShowtimesUrl({
+                    movie: m.title,
+                    theater: h.preferredTheaters[0] ?? null,
+                    date: days[0] ?? h.startDate,
+                  });
                   return (
                     <div
                       key={m.tmdbId}
@@ -450,7 +587,7 @@ export function AddMovieModal({
                     >
                       {m.posterUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={m.posterUrl} alt="" loading="lazy" className="h-24 w-16 shrink-0 rounded-lg object-cover bg-ink-100" />
+                        <img src={m.posterUrl} alt="" loading="lazy" className="h-24 w-16 shrink-0 rounded-lg bg-ink-100 object-cover" />
                       ) : (
                         <div className="flex h-24 w-16 shrink-0 items-center justify-center rounded-lg bg-ink-100 text-2xl">🎬</div>
                       )}
@@ -474,7 +611,7 @@ export function AddMovieModal({
                           )}
                         </div>
                         {m.overview && <p className="mt-1 line-clamp-2 text-xs text-ink-600">{m.overview}</p>}
-                        <div className="mt-2 flex flex-wrap gap-1.5">
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
                           <Button
                             size="sm"
                             variant={existing ? "secondary" : "primary"}
@@ -494,12 +631,20 @@ export function AddMovieModal({
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
-                            onClick={() => openShowtimesForMovie(m)}
+                            variant="secondary"
+                            onClick={() => openShowtimeFormForMovie(m)}
                             className="h-7 px-2.5 text-xs"
                           >
-                            <Ticket className="size-3" /> Showtimes →
+                            <Ticket className="size-3" /> Add showtime
                           </Button>
+                          <a
+                            href={movieGoogleUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-ink-600 transition hover:bg-ink-100 hover:text-ink-900"
+                          >
+                            Google times <ExternalLink className="size-3" />
+                          </a>
                         </div>
                       </div>
                     </div>
@@ -510,136 +655,188 @@ export function AddMovieModal({
           </div>
         )}
 
-        {/* Tab 2: Live SerpApi Showtimes */}
-        {tab === "showtimes" && (
-          <div className="space-y-3">
-            {!data.features.serpApiEnabled && (
-              <div className="rounded-xl bg-amber-50 p-3.5 text-xs text-amber-900">
-                <b>Live showtimes need a free SerpApi key.</b> Set{" "}
-                <code className="rounded bg-amber-100 px-1">SERPAPI_API_KEY</code> in <code className="rounded bg-amber-100 px-1">.env.local</code>{" "}
-                (cached in Postgres so repeated lookups use 0 extra quota), or add a showtime on the{" "}
-                <button type="button" onClick={() => setTab("manual")} className="font-semibold underline">
-                  Manual entry
-                </button>{" "}
-                tab.
+        {/* Tab 2: Check showtimes on Google/Fandango + fast add showtime */}
+        {tab === "showtime" && (
+          <form onSubmit={addShowtimeOrMovie} className="space-y-3.5">
+            {/* Quick showtime lookup links */}
+            <div className="rounded-2xl bg-brand-50/60 p-3.5 ring-1 ring-brand-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-brand-900">Check live local showtimes</p>
+                  <p className="text-[11px] text-brand-800/80">
+                    Open Fandango or Google to check times near {theaterZip}, then drop the showtime below.
+                  </p>
+                </div>
               </div>
-            )}
-
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <Field label="Day">
-                <Select value={stDate} onChange={(e) => setStDate(e.target.value)}>
-                  {days.map((d) => (
-                    <option key={d} value={d}>
-                      {formatDate(d, { long: true })}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Theater">
-                <Select value={stTheater} onChange={(e) => setStTheater(e.target.value)}>
-                  {h.preferredTheaters.length > 0 && (
-                    <optgroup label="Preferred for this hangout">
-                      {h.preferredTheaters.map((t) => (
-                        <option key={`pref-${t}`} value={t}>
-                          ★ {t}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="Bay Area theaters">
-                    {theaterChoices
-                      .filter((t) => !h.preferredTheaters.includes(t))
-                      .map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                  </optgroup>
-                </Select>
-              </Field>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <a
+                  href={fandangoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-ink-900 shadow-xs ring-1 ring-ink-200 transition hover:bg-ink-50"
+                >
+                  <Ticket className="size-3.5 text-brand-600" />
+                  Fandango ({theaterZip})
+                  <ExternalLink className="size-3 text-ink-400" />
+                </a>
+                <a
+                  href={googleUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/80 px-3 text-xs font-medium text-ink-700 ring-1 ring-ink-200/80 transition hover:bg-white hover:text-ink-900"
+                >
+                  Google Showtimes
+                  <ExternalLink className="size-3 text-ink-400" />
+                </a>
+              </div>
             </div>
 
-            <Field label="Movie (optional — leave blank for all movies at this theater)">
-              <Input
-                value={stMovieText}
-                onChange={(e) => {
-                  setStMovieText(e.target.value);
-                  if (stMovie && e.target.value !== stMovie.title) setStMovie(null);
-                }}
-                placeholder="e.g. Dune, Wicked, Anora…"
-              />
+            {/* Smart link autofill (replaces separate "Link or indie" modal) */}
+            <Field
+              label="Paste a theater, Fandango, or indie screening link (optional)"
+              hint="Fandango, AMC, Regal, Alamo Drafthouse, Roxie, or Letterboxd — paste to autofill below."
+            >
+              <div className="flex gap-2">
+                <Input
+                  value={mUrl}
+                  onChange={(e) => setMUrl(e.target.value)}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData("text").trim();
+                    if (/^https?:\/\//i.test(pasted)) {
+                      setTimeout(() => void unfurlMovieLink(pasted), 0);
+                    }
+                  }}
+                  placeholder="https://www.fandango.com/… or theater / screening link"
+                  inputMode="url"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={fetchingLink}
+                  disabled={!mUrl.trim()}
+                  onClick={() => void unfurlMovieLink()}
+                >
+                  <Sparkles className="size-4" /> Fetch
+                </Button>
+              </div>
             </Field>
 
-            <div className="flex items-center justify-between gap-2">
-              <Button onClick={fetchShowtimes} loading={stBusy} disabled={!data.features.serpApiEnabled}>
-                <Ticket className="size-4" /> Fetch showtimes
-              </Button>
-              {stRes?.usage && (
-                <span className="text-xs text-ink-400">
-                  {stRes.cached ? "Cached ✓ · " : ""}
-                  {stRes.usage.used}/{stRes.usage.limit} monthly lookups
-                </span>
-              )}
-            </div>
-
-            {stError && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{stError}</p>}
-
-            {stRes?.quotaExceeded && (
-              <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Monthly SerpApi lookup cap reached ({stRes.usage?.used}/{stRes.usage?.limit}). Use{" "}
-                <button type="button" onClick={() => setTab("manual")} className="font-semibold underline">
-                  Manual entry
-                </button>{" "}
-                for now.
+            {fetchNote && (
+              <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200/70">
+                {fetchNote}
               </p>
             )}
 
-            {stRes && !stRes.quotaExceeded && stRes.configured && (
-              <ShowtimesList
-                slots={stRes.showtimes}
-                existingShowtime={existingShowtime}
-                canRemove={canRemove}
-                onToggle={toggleShowtimeSlot}
-              />
+            {fetchedImageUrl && !selectedMovie && (
+              <div className="flex items-center gap-2.5 rounded-xl bg-ink-50 p-2 ring-1 ring-ink-200/70">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={fetchedImageUrl} alt="" className="h-12 w-9 shrink-0 rounded object-cover bg-ink-200" />
+                <span className="flex-1 text-xs text-ink-600">Preview poster loaded from link</span>
+                <button
+                  type="button"
+                  onClick={() => setFetchedImageUrl(null)}
+                  className="text-xs font-medium text-ink-500 hover:text-ink-900"
+                >
+                  Remove
+                </button>
+              </div>
             )}
-          </div>
-        )}
 
-        {/* Tab 3: Manual entry (always works, 0 API keys needed) */}
-        {tab === "manual" && (
-          <form onSubmit={addManualMovie} className="space-y-3">
+            {selectedMovie && (
+              <div className="flex items-center gap-2.5 rounded-xl bg-ink-50 p-2 ring-1 ring-ink-200/70">
+                {selectedMovie.posterUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={selectedMovie.posterUrl} alt="" className="h-12 w-8 shrink-0 rounded object-cover" />
+                ) : (
+                  <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded bg-ink-200 text-sm">🎬</div>
+                )}
+                <div className="min-w-0 flex-1 text-xs">
+                  <p className="truncate font-semibold text-ink-900">{selectedMovie.title}</p>
+                  <p className="text-ink-500">
+                    Poster &amp; details linked from TMDB
+                    {selectedMovie.runtimeMin ? ` · ${selectedMovie.runtimeMin} min` : ""}
+                    {selectedMovie.rating ? ` · ★ ${selectedMovie.rating}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMovie(null);
+                    setMTitle("");
+                  }}
+                  className="rounded-full p-1 text-ink-400 hover:bg-ink-200/70 hover:text-ink-700"
+                  aria-label="Clear selected movie"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            )}
+
             <Field label="Movie title">
               <Input
                 value={mTitle}
-                onChange={(e) => setMTitle(e.target.value)}
-                placeholder="e.g. Sinners, Marty Supreme, The Brutalist"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setMTitle(next);
+                  if (selectedMovie && next !== selectedMovie.title) {
+                    setSelectedMovie(null);
+                  }
+                  if (!next.trim() && runtimeSource !== "manual") {
+                    setMRuntime("120");
+                    setRuntimeSource("default");
+                  }
+                }}
+                placeholder="e.g. Sinners, Marty Supreme, Dune"
                 maxLength={120}
-                autoFocus
               />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Theater (optional)">
-                <Input
-                  list="bay-area-theaters-list"
-                  value={mTheater}
-                  onChange={(e) => setMTheater(e.target.value)}
-                  placeholder="e.g. Alamo Drafthouse"
-                />
-                <datalist id="bay-area-theaters-list">
-                  {theaterChoices.map((t) => (
-                    <option key={t} value={t} />
+
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Theater (optional)">
+                  <Input
+                    list="bay-area-theaters-list"
+                    value={mTheater}
+                    onChange={(e) => setMTheater(e.target.value)}
+                    placeholder="e.g. Alamo Drafthouse"
+                  />
+                  <datalist id="bay-area-theaters-list">
+                    {theaterChoices.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
+                </Field>
+                <Field label="Format">
+                  <Select value={mFormat} onChange={(e) => setMFormat(e.target.value)}>
+                    <option value="Standard">Standard</option>
+                    <option value="IMAX">IMAX</option>
+                    <option value="Dolby">Dolby Cinema</option>
+                    <option value="35mm">35mm / 70mm</option>
+                    <option value="3D">3D</option>
+                  </Select>
+                </Field>
+              </div>
+
+              {h.preferredTheaters.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] text-ink-400">Preferred:</span>
+                  {h.preferredTheaters.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setMTheater(t)}
+                      className={clsx(
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
+                        mTheater === t
+                          ? "bg-ink-900 text-white"
+                          : "bg-ink-100 text-ink-700 hover:bg-ink-200",
+                      )}
+                    >
+                      {t}
+                    </button>
                   ))}
-                </datalist>
-              </Field>
-              <Field label="Format">
-                <Select value={mFormat} onChange={(e) => setMFormat(e.target.value)}>
-                  <option value="Standard">Standard</option>
-                  <option value="IMAX">IMAX</option>
-                  <option value="Dolby">Dolby Cinema</option>
-                  <option value="35mm">35mm / 70mm</option>
-                  <option value="3D">3D</option>
-                </Select>
-              </Field>
+                </div>
+              )}
             </div>
 
             <label className="flex items-center gap-2 text-sm text-ink-700">
@@ -653,36 +850,95 @@ export function AddMovieModal({
             </label>
 
             {mIncludeTime && (
-              <div className="grid grid-cols-3 gap-2.5">
-                <Field label="Day">
-                  <Select value={mDate} onChange={(e) => setMDate(e.target.value)}>
-                    {days.map((d) => (
-                      <option key={d} value={d}>
-                        {formatDate(d)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Start time">
-                  <Input type="time" value={mStart} onChange={(e) => setMStart(e.target.value)} />
-                </Field>
-                <Field label="Runtime (min)">
-                  <Input type="number" min={30} max={360} value={mRuntime} onChange={(e) => setMRuntime(e.target.value)} />
-                </Field>
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <Field label="Day">
+                    <Select value={mDate} onChange={(e) => setMDate(e.target.value)}>
+                      {mDate && !days.includes(mDate) && (
+                        <option value={mDate}>{formatDate(mDate)}</option>
+                      )}
+                      {days.map((d) => (
+                        <option key={d} value={d}>
+                          {formatDate(d)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Start time">
+                    <Input type="time" value={mStart} onChange={(e) => setMStart(e.target.value)} />
+                  </Field>
+                  <Field label={runtimeSource === "tmdb" ? "Runtime (min) · TMDB" : "Runtime (min)"}>
+                    <Input
+                      type="number"
+                      min={30}
+                      max={360}
+                      value={mRuntime}
+                      onChange={(e) => {
+                        setMRuntime(e.target.value);
+                        setRuntimeSource("manual");
+                      }}
+                    />
+                  </Field>
+                </div>
+
+                {/* Quick evening showtime chips */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-ink-400">Quick times:</span>
+                  {QUICK_SHOWTIMES.map((t) => (
+                    <button
+                      key={t.value}
+                      type="button"
+                      onClick={() => setMStart(t.value)}
+                      className={clsx(
+                        "rounded-full px-2.5 py-1 text-xs font-medium transition",
+                        mStart === t.value
+                          ? "bg-brand-500 text-white"
+                          : "bg-ink-100 text-ink-700 hover:bg-ink-200",
+                      )}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
-            <Field label="Tickets / trailer link (optional)">
-              <Input value={mUrl} onChange={(e) => setMUrl(e.target.value)} placeholder="https://…" inputMode="url" />
-            </Field>
+            {addedShowtimesForCurrentTitle.length > 0 && (
+              <div className="rounded-xl bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200/70">
+                <p className="font-medium">Already added for {mTitle.trim()}:</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {addedShowtimesForCurrentTitle.map((o) => (
+                    <Badge key={o.id} tone="green" className="gap-1">
+                      {o.date ? formatDate(o.date) : ""} {o.startTime ? formatTime(o.startTime) : ""}
+                      {o.location ? ` · ${o.location}` : ""}
+                      {canRemove(o) && (
+                        <button
+                          type="button"
+                          onClick={() => actions.removeOption(o)}
+                          className="ml-0.5 rounded-full hover:text-red-700"
+                          aria-label={`Remove ${o.title}`}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
 
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={!mTitle.trim()}>
-                <Film className="size-4" /> Add to hangout
-              </Button>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-ink-400">
+                {mIncludeTime ? "Tip: add multiple times in a row, then click Done." : ""}
+              </span>
+              <div className="flex gap-2">
+                <Button type="button" variant="ghost" onClick={onClose}>
+                  Done
+                </Button>
+                <Button type="submit" disabled={!mTitle.trim()}>
+                  <Film className="size-4" /> {mIncludeTime ? "Add showtime" : "Add movie"}
+                </Button>
+              </div>
             </div>
           </form>
         )}
@@ -691,74 +947,238 @@ export function AddMovieModal({
   );
 }
 
-function ShowtimesList({
-  slots,
-  existingShowtime,
-  canRemove,
-  onToggle,
-}: {
-  slots: ShowtimeSlot[];
-  existingShowtime: Map<string, OptionDTO>;
-  canRemove: (o: OptionDTO) => boolean;
-  onToggle: (slot: ShowtimeSlot) => void;
-}) {
-  if (!slots.length) {
-    return (
-      <p className="rounded-xl bg-ink-50 p-4 text-center text-sm text-ink-500">
-        No showtimes returned for that date &amp; theater yet. Try a nearby date or add one manually.
-      </p>
-    );
-  }
+const KNOWN_FORMATS = ["Standard", "IMAX", "Dolby", "35mm", "3D"] as const;
 
-  // Group by movie + theater
-  const groups = new Map<string, { movieTitle: string; theater: string; slots: ShowtimeSlot[] }>();
-  for (const s of slots) {
-    const key = `${s.movieTitle}||${s.theater}`;
-    const g = groups.get(key) ?? { movieTitle: s.movieTitle, theater: s.theater, slots: [] };
-    g.slots.push(s);
-    groups.set(key, g);
+function stripFormatSuffix(title: string, format: string | null | undefined): string {
+  if (!format) return title;
+  const suffix = ` (${format})`;
+  if (title.toLowerCase().endsWith(suffix.toLowerCase())) {
+    return title.slice(0, -suffix.length).trim();
   }
+  return title;
+}
+
+export function EditMovieModal({
+  open,
+  option,
+  onClose,
+  data,
+  actions,
+}: {
+  open: boolean;
+  option: OptionDTO;
+  onClose: () => void;
+  data: HangoutDTO;
+  actions: OptionActions;
+}) {
+  const toast = useToast();
+  const h = data.hangout;
+  const days = useMemo(() => dateRange(h.startDate, h.endDate), [h.startDate, h.endDate]);
+
+  const initialFormat =
+    option.metadata?.format && KNOWN_FORMATS.includes(option.metadata.format as (typeof KNOWN_FORMATS)[number])
+      ? option.metadata.format
+      : "Standard";
+
+  const [title, setTitle] = useState(() => stripFormatSuffix(option.title, option.metadata?.format));
+  const [theater, setTheater] = useState(option.location ?? option.metadata?.theater ?? "");
+  const [format, setFormat] = useState(initialFormat);
+  const [includeTime, setIncludeTime] = useState(Boolean(option.date && option.startTime));
+  const [date, setDate] = useState(option.date ?? days[0] ?? h.startDate);
+  const [start, setStart] = useState(option.startTime ?? "19:30");
+  const [runtime, setRuntime] = useState(String(option.metadata?.runtimeMin ?? 120));
+  const [url, setUrl] = useState(option.url ?? "");
+  const [lookingUpRuntime, setLookingUpRuntime] = useState(false);
+
+  const theaterChoices = useMemo(() => {
+    const pref = h.preferredTheaters;
+    const rest = BAY_AREA_THEATERS.map((t) => t.name).filter((n) => !pref.includes(n));
+    return [...pref, ...rest];
+  }, [h.preferredTheaters]);
+
+  const lookupTmdbRuntime = async () => {
+    const q = title.trim();
+    if (!q) return;
+    setLookingUpRuntime(true);
+    try {
+      const res = await api<{ movies: MovieItem[] }>("GET", `/api/movies/search?q=${encodeURIComponent(q)}`);
+      const top =
+        res.movies.find((m) => m.title.toLowerCase() === q.toLowerCase()) ??
+        res.movies.find((m) => Boolean(m.runtimeMin)) ??
+        null;
+      if (top?.runtimeMin) {
+        setRuntime(String(top.runtimeMin));
+        toast(`Runtime updated to ${top.runtimeMin} min from TMDB`);
+      } else {
+        toast("Couldn't find runtime on TMDB for that title", "error");
+      }
+    } catch (err) {
+      toast((err as Error).message || "TMDB lookup failed", "error");
+    } finally {
+      setLookingUpRuntime(false);
+    }
+  };
+
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    const runtimeMin = Math.max(30, Number.parseInt(runtime, 10) || 120);
+    const fullTitle = format && format !== "Standard" ? `${cleanTitle} (${format})` : cleanTitle;
+    const theaterName = theater.trim() || null;
+    const theaterInfo = theaterName ? findBayAreaTheater(theaterName) : null;
+
+    actions.updateOption(option, {
+      title: fullTitle,
+      location: theaterName,
+      url: url.trim() || null,
+      date: includeTime ? date : null,
+      startTime: includeTime ? start : null,
+      endTime: includeTime && start ? addMinutesToTime(start, runtimeMin) : null,
+      metadata: {
+        runtimeMin,
+        theater: theaterName,
+        format: format !== "Standard" ? format : null,
+        lat: theaterInfo?.lat ?? option.metadata?.lat ?? null,
+        lng: theaterInfo?.lng ?? option.metadata?.lng ?? null,
+      },
+    });
+    toast("Movie updated 🎬");
+    onClose();
+  };
 
   return (
-    <div className="max-h-80 space-y-2.5 overflow-y-auto pr-0.5">
-      {[...groups.values()].map((g) => (
-        <div key={`${g.movieTitle}-${g.theater}`} className="rounded-xl bg-white p-3 ring-1 ring-ink-200/70">
-          <div className="font-semibold text-ink-900">{g.movieTitle}</div>
-          <div className="mt-0.5 flex items-center gap-1 text-xs text-ink-500">
-            <MapPin className="size-3" /> {g.theater}
+    <Modal open={open} onClose={onClose} title="Edit movie & showtime">
+      <form onSubmit={save} className="space-y-3.5">
+        <Field label="Movie title">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} autoFocus />
+        </Field>
+
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Theater (optional)">
+              <Input
+                list="edit-bay-area-theaters-list"
+                value={theater}
+                onChange={(e) => setTheater(e.target.value)}
+                placeholder="e.g. AMC Metreon 16"
+              />
+              <datalist id="edit-bay-area-theaters-list">
+                {theaterChoices.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Format">
+              <Select value={format} onChange={(e) => setFormat(e.target.value)}>
+                <option value="Standard">Standard</option>
+                <option value="IMAX">IMAX</option>
+                <option value="Dolby">Dolby Cinema</option>
+                <option value="35mm">35mm / 70mm</option>
+                <option value="3D">3D</option>
+              </Select>
+            </Field>
           </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {g.slots.map((s) => {
-              const title = s.format && s.format.toLowerCase() !== "standard" ? `${s.movieTitle} (${s.format})` : s.movieTitle;
-              const key = `${title.toLowerCase()}|${s.date}|${s.startTime}|${s.theater.toLowerCase()}`;
-              const existing = existingShowtime.get(key);
-              const removable = Boolean(existing && canRemove(existing));
-              return (
+
+          {h.preferredTheaters.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[11px] text-ink-400">Preferred:</span>
+              {h.preferredTheaters.map((t) => (
                 <button
-                  key={`${s.startTime}-${s.format ?? "std"}`}
+                  key={t}
                   type="button"
-                  disabled={Boolean(existing) && !removable}
-                  onClick={() => onToggle(s)}
+                  onClick={() => setTheater(t)}
                   className={clsx(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition active:scale-95",
-                    existing
-                      ? "bg-brand-500 text-white"
-                      : "bg-ink-100 text-ink-800 hover:bg-brand-100 hover:text-brand-800",
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
+                    theater === t
+                      ? "bg-ink-900 text-white"
+                      : "bg-ink-100 text-ink-700 hover:bg-ink-200",
                   )}
                 >
-                  {existing && <Check className="size-3" />}
-                  {formatTime(s.startTime)}
-                  {s.format && s.format.toLowerCase() !== "standard" && (
-                    <Badge tone={existing ? "neutral" : "brand"} className="px-1.5 py-0 text-[10px]">
-                      {s.format}
-                    </Badge>
-                  )}
+                  {t}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
-      ))}
-    </div>
+
+        <label className="flex items-center gap-2 text-sm text-ink-700">
+          <input
+            type="checkbox"
+            checked={includeTime}
+            onChange={(e) => setIncludeTime(e.target.checked)}
+            className="size-4 accent-brand-500"
+          />
+          Include a specific showtime (pairs directly with When2Meet)
+        </label>
+
+        {includeTime && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-3 gap-2.5">
+              <Field label="Day">
+                <Select value={date} onChange={(e) => setDate(e.target.value)}>
+                  {date && !days.includes(date) && <option value={date}>{formatDate(date)}</option>}
+                  {days.map((d) => (
+                    <option key={d} value={d}>
+                      {formatDate(d)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Start time">
+                <Input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+              </Field>
+              <Field label="Runtime (min)">
+                <Input type="number" min={30} max={360} value={runtime} onChange={(e) => setRuntime(e.target.value)} />
+              </Field>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-ink-400">Quick times:</span>
+                {QUICK_SHOWTIMES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => setStart(t.value)}
+                    className={clsx(
+                      "rounded-full px-2.5 py-1 text-xs font-medium transition",
+                      start === t.value
+                        ? "bg-brand-500 text-white"
+                        : "bg-ink-100 text-ink-700 hover:bg-ink-200",
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              {data.features.tmdbEnabled && (
+                <button
+                  type="button"
+                  disabled={lookingUpRuntime || !title.trim()}
+                  onClick={() => void lookupTmdbRuntime()}
+                  className="text-xs font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
+                >
+                  {lookingUpRuntime ? "Looking up…" : "Sync runtime from TMDB"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <Field label="Tickets / movie link (optional)">
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" inputMode="url" />
+        </Field>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!title.trim()}>
+            <Check className="size-4" /> Save changes
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

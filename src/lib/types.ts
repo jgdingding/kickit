@@ -44,6 +44,8 @@ export type ParticipantDTO = {
   availability: string[];
   respondedAt: string | null;
   isHost: boolean;
+  /** True for passwordless guest accounts (eligible for hangout-scoped reclaim); false for Google accounts. */
+  isGuest: boolean;
 };
 
 export type HangoutCore = {
@@ -87,7 +89,6 @@ export type UserRestaurantDTO = {
 
 export type FeatureFlagsDTO = {
   tmdbEnabled: boolean;
-  serpApiEnabled: boolean;
   googlePlacesEnabled: boolean;
 };
 
@@ -182,6 +183,7 @@ export type MeDTO = {
   restaurants: UserRestaurantDTO[];
   googleEnabled: boolean;
   bggApiEnabled: boolean;
+  isAdmin: boolean;
 };
 
 export type UnfurlResult = {
@@ -196,6 +198,11 @@ export type UnfurlResult = {
   priceText: string | null;
   isFree: boolean | null;
   siteName: string | null;
+  /** Optional movie metadata when enriched via TMDB. */
+  runtimeMin?: number | null;
+  tmdbId?: number | null;
+  rating?: number | null;
+  year?: number | null;
 };
 
 export const SOURCE_LABELS: Record<string, string> = {

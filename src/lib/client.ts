@@ -72,6 +72,7 @@ export function useMe() {
     restaurants: data?.restaurants ?? [],
     googleEnabled: data?.googleEnabled ?? false,
     bggApiEnabled: data?.bggApiEnabled ?? false,
+    isAdmin: data?.isAdmin ?? false,
     error,
     isLoading,
     mutate,

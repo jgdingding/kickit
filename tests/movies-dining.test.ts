@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   addMinutesToTime,
+  fandangoShowtimesUrl,
   findBayAreaTheater,
-  parseSerpApiShowtimes,
+  googleShowtimesUrl,
   parseShowtimeString,
 } from "@/lib/movies-shared";
 import {
@@ -29,58 +30,27 @@ describe("movies-shared", () => {
     expect(addMinutesToTime("23:00", 120)).toBe("01:00");
   });
 
-  it("parses both theater-centric and movie-centric SerpApi showtimes", () => {
-    const movieCentric = parseSerpApiShowtimes(
-      {
-        showtimes: [
-          {
-            day: "Today",
-            date: "Dec 8",
-            theaters: [
-              {
-                name: "AMC Metreon 16",
-                address: "135 4th St, San Francisco",
-                showing: [
-                  { time: ["4:00pm", "7:30pm"], type: "Standard" },
-                  { time: ["8:15pm"], type: "IMAX" },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      { targetDate: "2026-12-08", fallbackMovie: "Dune" },
+  it("builds Google Showtimes and ZIP-based Fandango lookup URLs", () => {
+    expect(googleShowtimesUrl({ movie: "Dune", theater: "AMC Metreon 16", date: "2026-12-12" })).toBe(
+      "https://www.google.com/search?q=Dune%20AMC%20Metreon%2016%20Dec%2012%20showtimes",
     );
-    expect(movieCentric).toHaveLength(3);
-    expect(movieCentric[0]).toMatchObject({ movieTitle: "Dune", theater: "AMC Metreon 16", startTime: "16:00", format: "Standard" });
-    expect(movieCentric[2]).toMatchObject({ startTime: "20:15", format: "IMAX" });
-
-    const theaterCentric = parseSerpApiShowtimes(
-      {
-        showtimes: [
-          {
-            day: "Wed",
-            date: "Dec 9",
-            movies: [
-              { name: "Anora", showing: [{ time: ["6:45pm"], type: "35mm" }] },
-              { name: "Sinners", showing: [{ time: ["9:00pm"] }] },
-            ],
-          },
-        ],
-      },
-      { targetDate: "2026-12-09", fallbackTheater: "Roxie Theater" },
+    expect(googleShowtimesUrl({ movie: "Sinners", date: "2026-12-08" })).toBe(
+      "https://www.google.com/search?q=Sinners%20San%20Francisco%20Bay%20Area%20Dec%208%20showtimes",
     );
-    expect(theaterCentric.map((s) => `${s.movieTitle}@${s.startTime}`)).toEqual(["Anora@18:45", "Sinners@21:00"]);
+    expect(googleShowtimesUrl({ theater: "Roxie Theater" })).toBe(
+      "https://www.google.com/search?q=Roxie%20Theater%20movie%20showtimes",
+    );
+    expect(googleShowtimesUrl({ date: "2026-12-12" })).toBe(
+      "https://www.google.com/search?q=San%20Francisco%20Bay%20Area%20Dec%2012%20movie%20showtimes",
+    );
 
-    // Multi-day response returns only the matching day and empty for unposted dates.
-    const multiDay = {
-      showtimes: [
-        { day: "Fri", date: "Dec 11", movies: [{ name: "Anora", showing: [{ time: ["5:00pm"] }] }] },
-        { day: "Sat", date: "Dec 12", movies: [{ name: "Anora", showing: [{ time: ["7:30pm"] }] }] },
-      ],
-    };
-    expect(parseSerpApiShowtimes(multiDay, { targetDate: "2026-12-12", fallbackTheater: "Roxie" })[0]?.startTime).toBe("19:30");
-    expect(parseSerpApiShowtimes(multiDay, { targetDate: "2026-12-18", fallbackTheater: "Roxie" })).toEqual([]);
+    expect(fandangoShowtimesUrl({ theater: "Cinemark Century San Mateo 12" })).toBe(
+      "https://www.fandango.com/94401_movietimes",
+    );
+    expect(fandangoShowtimesUrl({ theater: "AMC Metreon 16" })).toBe(
+      "https://www.fandango.com/94103_movietimes",
+    );
+    expect(fandangoShowtimesUrl({})).toBe("https://www.fandango.com/94102_movietimes");
   });
 
   it("finds Bay Area theaters by name or substring", () => {

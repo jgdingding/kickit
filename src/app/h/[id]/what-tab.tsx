@@ -10,6 +10,7 @@ import {
   Film,
   Link2,
   MapPin,
+  Pencil,
   Plus,
   Search,
   Star,
@@ -28,7 +29,7 @@ import { formatDate, formatTime } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
 import { AddEventsModal, AddLibraryModal, AddLinkModal } from "./add-modals";
 import { AddDiningModal } from "./dining-modal";
-import { AddMovieModal, PreferredTheatersModal } from "./movie-modal";
+import { AddMovieModal, EditMovieModal, PreferredTheatersModal } from "./movie-modal";
 
 export type AddOptionInput = {
   type: OptionDTO["type"];
@@ -51,9 +52,22 @@ export type AddOptionInput = {
   metadata?: OptionMetadata | null;
 };
 
+export type UpdateOptionInput = {
+  title?: string;
+  description?: string | null;
+  url?: string | null;
+  imageUrl?: string | null;
+  location?: string | null;
+  date?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  metadata?: OptionMetadata | null;
+};
+
 export type OptionActions = {
   addOption: (input: AddOptionInput) => void;
   removeOption: (option: OptionDTO) => void;
+  updateOption: (option: OptionDTO, patch: UpdateOptionInput) => void;
   voteOption: (optionId: string, value: number) => void;
   updateTheaters: (theaters: string[]) => void;
   updateMealType: (mealType: MealType | null) => void;
@@ -72,6 +86,7 @@ type ActiveModal =
   | { kind: "events" }
   | { kind: "link"; module: HangoutModule }
   | { kind: "movies" }
+  | { kind: "edit-movie"; option: OptionDTO }
   | { kind: "theaters" }
   | { kind: "dining"; initialTab: "beli" | "search" | "manual" };
 
@@ -190,15 +205,14 @@ export function WhatTab({
 
               {mod === "movies" && (
                 <>
-                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                    <AddTile icon={<Film className="size-5" />} title="Movies & times" sub="In theaters & showtimes" onClick={() => setModal({ kind: "movies" })} />
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                    <AddTile icon={<Film className="size-5" />} title="Movies & times" sub="In theaters, showtimes, or link" onClick={() => setModal({ kind: "movies" })} />
                     <AddTile
                       icon={<Ticket className="size-5" />}
                       title="Theaters"
                       sub={data.hangout.preferredTheaters.length ? `${data.hangout.preferredTheaters.length} picked` : "Pick preferred spots"}
                       onClick={() => setModal({ kind: "theaters" })}
                     />
-                    <AddTile icon={<Link2 className="size-5" />} title="Link or indie" sub="Special screening, link" onClick={() => setModal({ kind: "link", module: "movies" })} />
                   </div>
                   <PreferredTheatersBar
                     theaters={data.hangout.preferredTheaters}
@@ -256,7 +270,14 @@ export function WhatTab({
               ) : (
                 <div className="space-y-3">
                   {items.map((o) => (
-                    <OptionCard key={o.id} option={o} data={data} rec={rec} actions={actions} />
+                    <OptionCard
+                      key={o.id}
+                      option={o}
+                      data={data}
+                      rec={rec}
+                      actions={actions}
+                      onEdit={o.module === "movies" ? () => setModal({ kind: "edit-movie", option: o }) : undefined}
+                    />
                   ))}
                 </div>
               )}
@@ -317,6 +338,16 @@ export function WhatTab({
         defaultModule={modal?.kind === "link" ? modal.module : "activities"}
       />
       <AddMovieModal open={modal?.kind === "movies"} onClose={() => setModal(null)} data={data} actions={actions} />
+      {modal?.kind === "edit-movie" && (
+        <EditMovieModal
+          key={modal.option.id}
+          open
+          option={modal.option}
+          onClose={() => setModal(null)}
+          data={data}
+          actions={actions}
+        />
+      )}
       <PreferredTheatersModal
         key={data.hangout.preferredTheaters.join("|")}
         open={modal?.kind === "theaters"}
@@ -473,7 +504,19 @@ const TYPE_LABEL: Record<OptionDTO["type"], string> = {
   restaurant: "Restaurant",
 };
 
-function OptionCard({ option: o, data, rec, actions }: { option: OptionDTO; data: HangoutDTO; rec: RecOutput; actions: OptionActions }) {
+function OptionCard({
+  option: o,
+  data,
+  rec,
+  actions,
+  onEdit,
+}: {
+  option: OptionDTO;
+  data: HangoutDTO;
+  rec: RecOutput;
+  actions: OptionActions;
+  onEdit?: () => void;
+}) {
   const meId = data.me!.id;
   const current = o.votes.find((v) => v.userId === meId)?.value ?? 0;
   const score = rec.optionScores.get(o.id);
@@ -549,16 +592,30 @@ function OptionCard({ option: o, data, rec, actions }: { option: OptionDTO; data
               </h3>
             </div>
             {canRemove && (
-              <button
-                onClick={() => {
-                  if (!confirm(`Remove "${o.title}"?`)) return;
-                  actions.removeOption(o);
-                }}
-                className="rounded-full p-1.5 text-ink-300 hover:bg-red-50 hover:text-red-600"
-                aria-label="Remove"
-              >
-                <Trash2 className="size-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {onEdit && (
+                  <button
+                    type="button"
+                    onClick={onEdit}
+                    className="rounded-full p-1.5 text-ink-300 hover:bg-ink-100 hover:text-ink-700"
+                    title="Edit movie / showtime"
+                    aria-label="Edit"
+                  >
+                    <Pencil className="size-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirm(`Remove "${o.title}"?`)) return;
+                    actions.removeOption(o);
+                  }}
+                  className="rounded-full p-1.5 text-ink-300 hover:bg-red-50 hover:text-red-600"
+                  aria-label="Remove"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
             )}
           </div>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-ink-500">
