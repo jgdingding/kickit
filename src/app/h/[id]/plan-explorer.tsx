@@ -45,6 +45,7 @@ export function PlanExplorer({
   data,
   rec,
   state,
+  isLocked,
   isCustomized,
   onReset,
   onChange,
@@ -55,6 +56,7 @@ export function PlanExplorer({
   data: HangoutDTO;
   rec: RecOutput;
   state: PlanExplorerState;
+  isLocked?: boolean;
   isCustomized?: boolean;
   onReset?: () => void;
   onChange: (next: PlanExplorerState) => void;
@@ -162,6 +164,15 @@ export function PlanExplorer({
   };
 
   const summaryTitle = selectedOptions.length ? selectedOptions.map((o) => o.title).join(" + ") : "Time only (TBD)";
+  const lockedIds = h.lockedOptionIds.length ? h.lockedOptionIds : h.lockedOptionId ? [h.lockedOptionId] : [];
+  const selectedIds = selectedOptions.map((o) => o.id);
+  const matchesCurrentLocked =
+    Boolean(isLocked) &&
+    state.date === h.lockedDate &&
+    state.startMin === h.lockedStartMin &&
+    state.endMin === h.lockedEndMin &&
+    selectedIds.length === lockedIds.length &&
+    selectedIds.every((id) => lockedIds.includes(id));
 
   return (
     <Card className="overflow-hidden">
@@ -170,15 +181,22 @@ export function PlanExplorer({
           <div>
             <h2 className="flex items-center gap-2 font-semibold text-ink-900">
               <SlidersHorizontal className="size-4 text-brand-600" />
-              Explore &amp; mix any time + plan
+              {isLocked ? "Explore & edit the plan" : "Explore & mix any time + plan"}
             </h2>
             <p className="text-xs text-ink-500">
-              Test any day, time range, or option to see who&apos;s free and who wants to go.
+              {isLocked
+                ? "Inspect who's free for the locked plan, or test a different time or option."
+                : "Test any day, time range, or option to see who's free and who wants to go."}
             </p>
           </div>
           <div className="flex items-center gap-1">
             {isCustomized && onReset && (
-              <Button size="sm" variant="ghost" onClick={onReset} title="Reset to recommended plan">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={onReset}
+                title={isLocked ? "Reset to locked plan" : "Reset to recommended plan"}
+              >
                 <RotateCcw className="size-3.5" /> Reset
               </Button>
             )}
@@ -201,9 +219,9 @@ export function PlanExplorer({
         </div>
       </div>
 
-      <div className="grid gap-6 p-5 lg:grid-cols-2">
+      <div className="grid gap-6 p-4 sm:p-5 lg:grid-cols-2">
         {/* Column 1: Pick any day & time -> live availability */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-500">
             <Clock className="size-3.5 text-brand-600" /> 1. Pick a time
           </div>
@@ -236,6 +254,11 @@ export function PlanExplorer({
                   {formatMinRange(w.startMin, w.endMin)} ({w.attendees.length}/{rec.responded.length})
                 </button>
               ))}
+              {availability.notResponded.length > 0 && (
+                <span className="text-[11px] text-ink-400">
+                  ({availability.notResponded.length} waiting)
+                </span>
+              )}
             </div>
           )}
 
@@ -294,7 +317,7 @@ export function PlanExplorer({
                 <span>Slot-by-slot availability</span>
                 <span>{formatMinRange(state.startMin, state.endMin)}</span>
               </div>
-              <div className="flex gap-1">
+              <div className="flex gap-1 overflow-x-auto pb-0.5">
                 {availability.slots.map((s) => {
                   const pct = s.freeIds.length / Math.max(rec.responded.length, 1);
                   const names = s.freeIds.map((uid) => participantById.get(uid)?.name ?? "?").join(", ");
@@ -302,7 +325,7 @@ export function PlanExplorer({
                     <div
                       key={s.min}
                       title={`${formatMin(s.min)}: ${s.freeIds.length}/${rec.responded.length} free${names ? ` (${names})` : ""}`}
-                      className="flex flex-1 flex-col items-center gap-0.5"
+                      className="flex min-w-6 flex-1 flex-col items-center gap-0.5"
                     >
                       <div
                         className={clsx(
@@ -400,7 +423,7 @@ export function PlanExplorer({
         </div>
 
         {/* Column 2: Pick any option(s) -> live preference breakdown */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-500">
             <Sparkles className="size-3.5 text-brand-600" /> 2. Pick {h.modules.length > 1 ? "options" : "an option"} &amp; see preferences
           </div>
@@ -554,27 +577,33 @@ export function PlanExplorer({
       </div>
 
       {/* Footer summary + host lock */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-ink-50/50 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 bg-ink-50/50 px-4 py-3.5 sm:px-5">
         <div className="min-w-0 text-sm">
           <div className="truncate font-semibold text-ink-900">{summaryTitle}</div>
           <div className="text-xs text-ink-500">
             {formatDate(state.date, { long: true })} · {formatMinRange(state.startMin, state.endMin)}
-            {!availability.outside && ` · ${availability.fullFree.length}/${rec.responded.length} free`}
+            {!availability.outside &&
+              (availability.notResponded.length > 0
+                ? ` · ${availability.fullFree.length}/${rec.responded.length} responded free (${availability.notResponded.length} waiting)`
+                : ` · ${availability.fullFree.length}/${rec.responded.length} free`)}
           </div>
         </div>
-        {isHost && (
-          <Button
-            size="sm"
-            onClick={() =>
-              onLock(
-                selectedOptions.map((o) => o.id),
-                { date: state.date, startMin: state.startMin, endMin: state.endMin },
-              )
-            }
-          >
-            <Lock className="size-3.5" /> Lock this plan
-          </Button>
-        )}
+        {isHost &&
+          (matchesCurrentLocked ? (
+            <Badge tone="green">Current locked plan ✓</Badge>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() =>
+                onLock(
+                  selectedIds,
+                  { date: state.date, startMin: state.startMin, endMin: state.endMin },
+                )
+              }
+            >
+              <Lock className="size-3.5" /> {isLocked ? "Update locked plan" : "Lock this plan"}
+            </Button>
+          ))}
       </div>
     </Card>
   );

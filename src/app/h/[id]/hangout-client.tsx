@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   CalendarDays,
   Check,
+  ChevronDown,
   Copy,
   Download,
   HelpCircle,
@@ -467,6 +468,7 @@ export function HangoutClient() {
           emoji={lockedEmoji}
           location={lockedLocation}
           url={lockedUrl}
+          activeTab={tab}
           reload={() => mutate()}
         />
       )}
@@ -504,7 +506,15 @@ export function HangoutClient() {
 
       <div className="mt-6">
         {tab === "when" && rec && (
-          <WhenTab data={data} rec={rec} reload={() => mutate()} highlight={highlight} clearHighlight={() => setHighlight(null)} goNext={() => setTab("what")} />
+          <WhenTab
+            data={data}
+            rec={rec}
+            reload={() => mutate()}
+            highlight={highlight}
+            clearHighlight={() => setHighlight(null)}
+            goNext={() => setTab("what")}
+            goPlan={() => setTab("plan")}
+          />
         )}
         {tab === "what" && rec && <WhatTab data={data} rec={rec} actions={optionActions} goNext={() => setTab("plan")} />}
         {tab === "plan" && rec && (
@@ -719,6 +729,7 @@ function LockedBanner({
   emoji,
   location,
   url,
+  activeTab,
   reload,
 }: {
   data: HangoutDTO;
@@ -728,12 +739,23 @@ function LockedBanner({
   emoji: string;
   location: string | null;
   url: string | null;
+  activeTab: Tab;
   reload: () => void;
 }) {
   const h = data.hangout;
   const toast = useToast();
   const [editing, setEditing] = useState(false);
+  const [calMenu, setCalMenu] = useState(false);
   const [copiedPlan, setCopiedPlan] = useState(false);
+
+  useEffect(() => {
+    if (!calMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCalMenu(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [calMenu]);
   const cal = {
     title: `${h.title}: ${title}`,
     date: h.lockedDate!,
@@ -763,18 +785,22 @@ function LockedBanner({
   };
 
   return (
-    <div className="mt-5 overflow-hidden rounded-2xl bg-emerald-600 text-white shadow-card">
-      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
-        <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-3xl">{emoji}</div>
-        <div className="flex-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-100">It&apos;s a plan</p>
-          <h2 className="text-xl font-semibold">{title}</h2>
-          <p className="text-emerald-50">
-            {formatDate(h.lockedDate!, { long: true })} · {formatMin(h.lockedStartMin!)} – {formatMin(h.lockedEndMin!)}
-            {location && <> · {location}</>}
-          </p>
+    <div className="mt-4 rounded-2xl bg-emerald-600 text-white shadow-card sm:mt-5">
+      <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:gap-4 sm:p-5">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-2xl sm:size-14 sm:text-3xl">
+            {emoji}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-100">It&apos;s a plan</p>
+            <h2 className="truncate text-lg font-semibold leading-snug sm:text-xl">{title}</h2>
+            <p className="text-sm text-emerald-50">
+              {formatDate(h.lockedDate!, { long: true })} · {formatMin(h.lockedStartMin!)} – {formatMin(h.lockedEndMin!)}
+              {location && <> · {location}</>}
+            </p>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={copyPlanText}
@@ -783,21 +809,53 @@ function LockedBanner({
             {copiedPlan ? <Check className="size-4" /> : <Copy className="size-4" />}
             {copiedPlan ? "Copied!" : "Copy plan"}
           </button>
-          <a href={googleCalendarUrl(cal)} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
-            <CalendarCheck className="size-4" /> Google Cal
-          </a>
-          <a href={`/api/hangouts/${h.id}/ics`} className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 hover:bg-white/25">
-            <Download className="size-4" /> .ics
-          </a>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setCalMenu((v) => !v)}
+              className="flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-sm font-semibold text-white ring-1 ring-white/30 transition hover:bg-white/25"
+            >
+              <CalendarCheck className="size-4" />
+              Calendar
+              <ChevronDown className="size-3.5 opacity-80" />
+            </button>
+            {calMenu && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setCalMenu(false)} />
+                <div className="absolute left-0 z-50 mt-1.5 w-48 overflow-hidden rounded-xl bg-white py-1 text-ink-800 shadow-pop ring-1 ring-ink-200 sm:left-auto sm:right-0">
+                  <a
+                    href={googleCalendarUrl(cal)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setCalMenu(false)}
+                    className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-ink-50"
+                  >
+                    <CalendarCheck className="size-4 text-emerald-600" /> Google Calendar
+                  </a>
+                  <a
+                    href={`/api/hangouts/${h.id}/ics`}
+                    onClick={() => setCalMenu(false)}
+                    className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-ink-50"
+                  >
+                    <Download className="size-4 text-ink-500" /> Download .ics
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
           {data.me?.isHost && (
             <>
+              {activeTab !== "plan" && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-emerald-50 hover:bg-white/10"
+                >
+                  <Pencil className="size-4" /> Change
+                </button>
+              )}
               <button
-                onClick={() => setEditing(true)}
-                className="flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-emerald-50 hover:bg-white/10"
-              >
-                <Pencil className="size-4" /> Change
-              </button>
-              <button
+                type="button"
                 onClick={async () => {
                   await api("PATCH", `/api/hangouts/${h.id}`, { lock: null });
                   reload();

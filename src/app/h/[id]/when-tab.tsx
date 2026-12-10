@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowRight, Check, Eraser, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Eraser, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AvailabilityGrid } from "@/components/availability-grid";
 import { Button, Card, useToast } from "@/components/ui";
@@ -17,6 +17,7 @@ export function WhenTab({
   highlight,
   clearHighlight,
   goNext,
+  goPlan,
 }: {
   data: HangoutDTO;
   rec: RecOutput;
@@ -24,6 +25,7 @@ export function WhenTab({
   highlight: TimeWindow | null;
   clearHighlight: () => void;
   goNext: () => void;
+  goPlan: () => void;
 }) {
   const h = data.hangout;
   const toast = useToast();
@@ -101,12 +103,23 @@ export function WhenTab({
             </div>
           ) : (
             highlight && (
-              <span className="flex items-center gap-2 rounded-full bg-ink-900 py-1 pl-3 pr-1 text-xs text-white">
-                Showing {formatDate(highlight.date)} · {formatMinRange(highlight.startMin, highlight.endMin)}
-                <button onClick={clearHighlight} className="rounded-full p-1 hover:bg-white/20" aria-label="Clear highlight">
-                  <X className="size-3" />
-                </button>
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-ink-900 py-1 pl-3 pr-1 text-xs text-white">
+                  <span>
+                    Showing {formatDate(highlight.date)} · {formatMinRange(highlight.startMin, highlight.endMin)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={goPlan}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 font-medium text-white transition hover:bg-white/25"
+                  >
+                    <ArrowLeft className="size-3" /> Back to Plan
+                  </button>
+                  <button onClick={clearHighlight} className="rounded-full p-1 hover:bg-white/20" aria-label="Clear highlight">
+                    <X className="size-3" />
+                  </button>
+                </span>
+              </div>
             )
           )}
         </div>
