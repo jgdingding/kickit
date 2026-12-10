@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, Clock, Lock, MapPin, SlidersHorizontal, Sparkles, Users } from "lucide-react";
+import { CalendarDays, Clock, Lock, MapPin, RotateCcw, SlidersHorizontal, Sparkles, Users } from "lucide-react";
 import { useMemo } from "react";
 import { Avatar, Badge, Button, Card, Chip, Select } from "@/components/ui";
 import { MODULE_META, type HangoutModule } from "@/lib/modules";
@@ -45,6 +45,8 @@ export function PlanExplorer({
   data,
   rec,
   state,
+  isCustomized,
+  onReset,
   onChange,
   isHost,
   onLock,
@@ -53,6 +55,8 @@ export function PlanExplorer({
   data: HangoutDTO;
   rec: RecOutput;
   state: PlanExplorerState;
+  isCustomized?: boolean;
+  onReset?: () => void;
   onChange: (next: PlanExplorerState) => void;
   isHost: boolean;
   onLock: (optionIds: string[], slot: { date: string; startMin: number; endMin: number }) => void;
@@ -172,21 +176,28 @@ export function PlanExplorer({
               Test any day, time range, or option to see who&apos;s free and who wants to go.
             </p>
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              onShowTime({
-                date: state.date,
-                startMin: state.startMin,
-                endMin: state.endMin,
-                attendees: availability.fullFree.map((p) => p.userId),
-                score: 0,
-              })
-            }
-          >
-            <CalendarDays className="size-3.5" /> View on When grid
-          </Button>
+          <div className="flex items-center gap-1">
+            {isCustomized && onReset && (
+              <Button size="sm" variant="ghost" onClick={onReset} title="Reset to recommended plan">
+                <RotateCcw className="size-3.5" /> Reset
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                onShowTime({
+                  date: state.date,
+                  startMin: state.startMin,
+                  endMin: state.endMin,
+                  attendees: availability.fullFree.map((p) => p.userId),
+                  score: 0,
+                })
+              }
+            >
+              <CalendarDays className="size-3.5" /> View on When grid
+            </Button>
+          </div>
         </div>
       </div>
 

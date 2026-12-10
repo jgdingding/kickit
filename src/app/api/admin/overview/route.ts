@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, ne } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { requireAdmin, type AdminHangoutRow, type AdminOverviewDTO, type AdminUserRow } from "@/lib/admin";
 import { handle, json } from "@/lib/api";
@@ -93,6 +93,7 @@ export const GET = handle(async () => {
         calls: schema.apiUsage.calls,
       })
       .from(schema.apiUsage)
+      .where(ne(schema.apiUsage.provider, "serpapi"))
       .orderBy(desc(schema.apiUsage.month)),
     db
       .select({

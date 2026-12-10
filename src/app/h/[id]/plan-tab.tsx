@@ -15,12 +15,16 @@ export function PlanTab({
   data,
   rec,
   reload,
+  customExplorer,
+  onChangeExplorer,
   showTime,
   goTo,
 }: {
   data: HangoutDTO;
   rec: RecOutput;
   reload: () => void;
+  customExplorer: PlanExplorerState | null;
+  onChangeExplorer: (next: PlanExplorerState | null) => void;
   showTime: (w: TimeWindow) => void;
   goTo: (t: "when" | "what") => void;
 }) {
@@ -31,7 +35,6 @@ export function PlanTab({
   const total = data.participants.length;
   const responded = rec.responded.length;
   const [draft, setDraft] = useState<LockDraft | null>(null);
-  const [customExplorer, setCustomExplorer] = useState<PlanExplorerState | null>(null);
   const names = new Map(data.participants.map((p) => [p.userId, p.name]));
 
   const defaultExplorer = useMemo<PlanExplorerState>(() => {
@@ -71,11 +74,28 @@ export function PlanTab({
     };
   }, [isCombined, rec, h.modules, h.startDate, h.dayStartMin, h.dayEndMin, h.minDurationMin, data.options]);
 
-  const explorer = customExplorer ?? defaultExplorer;
+  // Sanitize saved explorer state in case hangout dates changed or an option was deleted on another tab.
+  const explorer = useMemo<PlanExplorerState>(() => {
+    if (!customExplorer) return defaultExplorer;
+    const validDate =
+      customExplorer.date >= h.startDate && customExplorer.date <= h.endDate
+        ? customExplorer.date
+        : defaultExplorer.date;
+    const optionIds = new Set(data.options.map((o) => o.id));
+    const cleanedByMod: Partial<Record<HangoutModule, string>> = {};
+    for (const [m, oid] of Object.entries(customExplorer.selectedByModule)) {
+      if (oid && optionIds.has(oid)) cleanedByMod[m as HangoutModule] = oid;
+    }
+    return {
+      ...customExplorer,
+      date: validDate,
+      selectedByModule: cleanedByMod,
+    };
+  }, [customExplorer, defaultExplorer, h.startDate, h.endDate, data.options]);
 
   const tryInExplorer = (patch: Partial<PlanExplorerState>, mod?: HangoutModule, optionId?: string) => {
-    const base = customExplorer ?? defaultExplorer;
-    setCustomExplorer({
+    const base = explorer;
+    onChangeExplorer({
       ...base,
       ...patch,
       selectedByModule: mod ? { ...base.selectedByModule, [mod]: optionId } : (patch.selectedByModule ?? base.selectedByModule),
@@ -181,7 +201,9 @@ export function PlanTab({
         data={data}
         rec={rec}
         state={explorer}
-        onChange={setCustomExplorer}
+        isCustomized={Boolean(customExplorer)}
+        onReset={() => onChangeExplorer(null)}
+        onChange={onChangeExplorer}
         isHost={isHost}
         onLock={(optionIds, slot) => lock(optionIds[0] ?? null, slot, optionIds)}
         onShowTime={showTime}

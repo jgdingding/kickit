@@ -2,8 +2,11 @@
 
 import {
   Calendar,
+  Check,
+  Copy,
   Database,
   ExternalLink,
+  Link2,
   RefreshCw,
   Search,
   Shield,
@@ -62,6 +65,8 @@ export function AdminClient() {
 
   const [confirmUsers, setConfirmUsers] = useState<string[] | null>(null);
   const [confirmHangouts, setConfirmHangouts] = useState<string[] | null>(null);
+  const [loginLinkModal, setLoginLinkModal] = useState<{ name: string; url: string; copied: boolean } | null>(null);
+  const [generatingLinkFor, setGeneratingLinkFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const nowMs = useMemo(() => (data ? new Date(data.generatedAt).getTime() : 0), [data]);
@@ -204,6 +209,26 @@ export function AdminClient() {
       toast((err as Error).message || "Couldn't clear cache", "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const generateLoginLink = async (userId: string, name: string) => {
+    setGeneratingLinkFor(userId);
+    try {
+      const res = await api<{ url: string; userName: string }>("POST", `/api/admin/users/${userId}/login-link`);
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(res.url);
+        copied = true;
+      } catch {
+        // Fallback: user can copy directly from the modal.
+      }
+      setLoginLinkModal({ name: res.userName || name, url: res.url, copied });
+      if (copied) toast(`Login link copied for ${res.userName || name}`);
+    } catch (err) {
+      toast((err as Error).message || "Couldn't generate login link", "error");
+    } finally {
+      setGeneratingLinkFor(null);
     }
   };
 
@@ -392,17 +417,31 @@ export function AdminClient() {
                         <p className="font-medium text-ink-700">Active {formatAge(u.lastActiveAt, nowMs)}</p>
                         <p className="text-ink-400">Joined {shortDate(u.createdAt)}</p>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={isSelf || busy}
-                        onClick={() => setConfirmUsers([u.id])}
-                        title={isSelf ? "You can't delete your own admin account" : `Delete ${u.name}`}
-                        aria-label={`Delete ${u.name}`}
-                        className="text-ink-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy || generatingLinkFor === u.id}
+                          loading={generatingLinkFor === u.id}
+                          onClick={() => void generateLoginLink(u.id, u.name)}
+                          title={`Generate one-click login link for ${u.name}`}
+                          className="h-8 px-2.5 text-xs"
+                        >
+                          <Link2 className="size-3.5" />
+                          <span className="hidden sm:inline">Login link</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={isSelf || busy}
+                          onClick={() => setConfirmUsers([u.id])}
+                          title={isSelf ? "You can't delete your own admin account" : `Delete ${u.name}`}
+                          aria-label={`Delete ${u.name}`}
+                          className="text-ink-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -656,6 +695,48 @@ export function AdminClient() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* One-click login link modal */}
+      <Modal
+        open={Boolean(loginLinkModal)}
+        onClose={() => setLoginLinkModal(null)}
+        title={`One-click login link for ${loginLinkModal?.name ?? ""}`}
+      >
+        {loginLinkModal && (
+          <div className="space-y-3 text-sm text-ink-600">
+            <p>
+              Send this private link to <b>{loginLinkModal.name}</b> — opening it signs their browser directly into their
+              existing Kickit profile without affecting any other devices.
+            </p>
+            <div className="flex gap-2">
+              <Input
+                readOnly
+                value={loginLinkModal.url}
+                onFocus={(e) => e.target.select()}
+                className="font-mono text-xs"
+              />
+              <Button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(loginLinkModal.url);
+                    setLoginLinkModal((cur) => (cur ? { ...cur, copied: true } : cur));
+                    toast(`Copied login link for ${loginLinkModal.name}`);
+                  } catch {
+                    toast("Select the link and copy manually", "error");
+                  }
+                }}
+              >
+                {loginLinkModal.copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                {loginLinkModal.copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <p className="text-xs text-amber-700">
+              Treat this like a password — anyone with this link can sign into {loginLinkModal.name}&apos;s account.
+            </p>
+          </div>
+        )}
       </Modal>
 
       {/* Confirm delete hangouts modal */}

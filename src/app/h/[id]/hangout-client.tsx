@@ -37,6 +37,7 @@ import { recommend, type RecOutput, type TimeWindow } from "@/lib/recommend";
 import { formatDate, formatDateRange, formatMin, formatMinRange } from "@/lib/time";
 import type { HangoutDTO, OptionDTO } from "@/lib/types";
 import { PlanTab } from "./plan-tab";
+import type { PlanExplorerState } from "./plan-explorer";
 import { LockModal } from "./lock-modal";
 import { WhatTab, type AddOptionInput, type OptionActions } from "./what-tab";
 import { WhenTab } from "./when-tab";
@@ -62,6 +63,7 @@ export function HangoutClient() {
   });
   const [tab, setTabState] = useState<Tab>((params.get("tab") as Tab) || "when");
   const [highlight, setHighlight] = useState<TimeWindow | null>(null);
+  const [customExplorer, setCustomExplorer] = useState<PlanExplorerState | null>(null);
   const [manualTourOpen, setManualTourOpen] = useState(false);
   const [tourDismissed, setTourDismissed] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
@@ -510,6 +512,8 @@ export function HangoutClient() {
             data={data}
             rec={rec}
             reload={() => mutate()}
+            customExplorer={customExplorer}
+            onChangeExplorer={setCustomExplorer}
             showTime={(w) => {
               setHighlight(w);
               setTab("when");
